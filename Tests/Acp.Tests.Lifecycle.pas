@@ -11,10 +11,7 @@ unit Acp.Tests.Lifecycle;
 
   Leaks themselves are reported by FastMM4 at shutdown in the
   ACP_FASTMM_FULLDEBUG build (see the Windows validation guide); in the
-  default build these tests assert the observable behaviour only.
-
-  Tests registered in SUITE_PENDING_FIX assert the behaviour after the fix
-  and are expected to FAIL on the current code. }
+  default build these tests assert the observable behaviour only. }
 
 interface
 
@@ -145,7 +142,7 @@ end;
 
 initialization
   RegisterTest('LIFE-01', 'BUG-47 Start after Stop is refused and allocates nothing',
-    SUITE_PENDING_FIX, Test_Life01_StartAfterStopIsRefused);
+    SUITE_DEFAULT, Test_Life01_StartAfterStopIsRefused);
   RegisterTest('LIFE-02', 'BUG-47 20 Create/Start/Prompt/Stop/Free cycles, restart refused each time',
-    SUITE_PENDING_FIX, Test_Life02_RepeatedCycles);
+    SUITE_DEFAULT, Test_Life02_RepeatedCycles);
 end.
