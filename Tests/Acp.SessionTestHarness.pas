@@ -7,17 +7,31 @@ unit Acp.SessionTestHarness;
   client writes (OnLineSent, called on the peer's writer thread) and injects
   well-formed ACP v1 answers into the read side of the transport.
 
+  Because the answers are injected synchronously on the writer thread, an
+  answer always arrives after the request line has been written and before
+  the next queued line is sent. Race-sensitive assertions (interleaving of
+  answers with other requests) must also be covered with FakeAgentV2 child
+  processes, whose timing is independent of the client's writer thread.
+
   Lifetime rule for every test: free the TAcpAgent first (it joins the
   reader/writer threads), then the TInProcessAgent, then the event
   recorders, and drop the transport interface last. TAgentFixture does this
-  in its destructor. }
+  in its destructor.
+
+  Error logs: the agent is always created with a recording logger
+  (Acp.TestLogger). Exceptions that the product catches on its reader,
+  writer or dispatch threads are only visible through that logger; every
+  unexpected llError line marks the running test FAIL at once, and
+  TAgentFixture.Finish asserts at the end of a test that none was logged.
+  A test that provokes an error on purpose declares it first with
+  F.Log.ExpectError('<substring>'). }
 
 interface
 
 uses
   System.SysUtils, System.Classes, System.JSON, System.SyncObjs,
   System.Generics.Collections, Acp.Types, Acp.JsonUtils, Acp.Transport,
-  Acp.Events, Acp.Session, Acp.ByteStreamTransport;
+  Acp.Events, Acp.Session, Acp.ByteStreamTransport, Acp.TestLogger;
 
 type
   TInProcessAgent = class
@@ -72,6 +86,8 @@ type
 
   TAgentFixture = class
   public
+    { Recording logger passed to Agent; created first, dropped last. }
+    Log: ITestLogRecorder;
     Transport: IAcpByteStreamTransport;
     Script: TInProcessAgent;
     Agent: TAcpAgent;
@@ -79,6 +95,10 @@ type
     constructor Create(const WorkDir, AuditDir: string);
     destructor Destroy; override;
     procedure Start;
+    { End-of-test check: stops and frees Agent (joining its threads) if it
+      is still alive, then asserts that no unexpected error was logged.
+      Call it as the last statement of the test body, before Free. }
+    procedure Finish;
   end;
 
 function NewInjectedAgentConfig(const Transport: IAcpTransport;
@@ -472,9 +492,10 @@ end;
 constructor TAgentFixture.Create(const WorkDir, AuditDir: string);
 begin
   inherited Create;
+  Log := NewTestLogRecorder;
   Transport := NewByteStreamTransport;
   Script := TInProcessAgent.Create(Transport);
-  Agent := TAcpAgent.Create(NewInjectedAgentConfig(Transport, WorkDir, AuditDir), nil);
+  Agent := TAcpAgent.Create(NewInjectedAgentConfig(Transport, WorkDir, AuditDir), Log);
 end;
 
 destructor TAgentFixture.Destroy;
@@ -486,6 +507,7 @@ begin
       FreeAndNil(Script);
     finally
       Transport := nil;
+      Log := nil;
     end;
   end;
   inherited;
@@ -494,6 +516,14 @@ end;
 procedure TAgentFixture.Start;
 begin
   Agent.Start;
+end;
+
+procedure TAgentFixture.Finish;
+begin
+  { TAcpAgent.Destroy calls Stop, which joins the reader and writer
+    threads, so every log line has been written once Free returns. }
+  FreeAndNil(Agent);
+  Log.CheckNoUnexpectedErrors('agent error log');
 end;
 
 end.

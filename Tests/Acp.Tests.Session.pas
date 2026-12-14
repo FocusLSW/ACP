@@ -5,9 +5,16 @@ unit Acp.Tests.Session;
   byte stream (TAcpAgentConfig.TransportFactory, BUG-32). No child process,
   no network, no model.
 
-  BST-xx: self-tests of the byte-stream double (framing parity with
-          TAcpStdioTransport, timeouts, error and close semantics).
-  SES-xx: agent/session behaviour over the double.
+  BST-xx: self-tests of the byte-stream double (timeouts, error and close
+          semantics). BST-04/05 check the double's OWN copy of the
+          TAcpStdioTransport framing rules; they are self-checks of the
+          double and do not count as coverage of the production framing,
+          which is exercised through real pipes by the FakeAgentV2 tests.
+  LOG-xx: self-test of the recording logger (Acp.TestLogger).
+  SES-xx: agent/session behaviour over the double. Every agent uses the
+          recording logger, and each test ends with TAgentFixture.Finish,
+          which asserts that no unexpected error was logged by the agent's
+          threads.
 
   Tests whose name carries a BUG number and are registered in
   SUITE_PENDING_FIX assert the behaviour after the fix and are expected to
@@ -20,8 +27,8 @@ implementation
 uses
   System.SysUtils, System.Classes, System.JSON, System.SyncObjs,
   System.IOUtils, Winapi.Windows, Acp.TestFramework, Acp.Types, Acp.Errors,
-  Acp.JsonUtils, Acp.Transport, Acp.Protocol, Acp.Session,
-  Acp.ByteStreamTransport, Acp.SessionTestHarness;
+  Acp.JsonUtils, Acp.Logging, Acp.Transport, Acp.Protocol, Acp.Events,
+  Acp.Session, Acp.ByteStreamTransport, Acp.TestLogger, Acp.SessionTestHarness;
 
 procedure JoinThread(var T: TThread);
 begin
@@ -179,7 +186,8 @@ var
 begin
   { LF, CRLF, empty line, lone CR kept, CRLF-only line, a CJK character
     (3 UTF-8 bytes) that the byte-by-byte plan splits, then a tail with no
-    LF. Expectations follow TAcpStdioTransport.ExtractLine. }
+    LF. Expectations follow TAcpStdioTransport.ExtractLine. This checks the
+    double's copy of those rules only (see the unit header). }
   Raw := TEncoding.UTF8.GetBytes('a'#13#10'b'#10#10'c'#13'd'#10#13#10 +
     #$4E16'x'#10'tail-no-lf');
   Expected[0] := 'a';
@@ -211,6 +219,44 @@ begin
       Raised := True;
   end;
   Check(Raised, 'an unterminated message above MaxMessageSize must raise EAcpTransportError');
+end;
+
+{ ---------------------------------------------------------------------------
+  Recording logger self-test
+  --------------------------------------------------------------------------- }
+
+procedure Test_Log01_RecorderClassifiesErrors;
+var
+  L: ITestLogRecorder;
+  T: TThread;
+begin
+  L := NewTestLogRecorder;
+  { Immediate reporting would fail this test on purpose, so it is switched
+    off here. The reporting path cannot be checked in-process without a
+    failing test; check it by hand by removing the ExpectError call from
+    SES-08, which must then FAIL with "unexpected agent error log". }
+  L.SetReportImmediately(False);
+  L.ExpectError('expected-marker');
+  L.Log(llWarn, 'just a warning');
+  L.Log(llError, 'an expected-marker failure');
+  T := TThread.CreateAnonymousThread(
+    procedure
+    begin
+      L.Log(llError, 'unexpected failure from a background thread');
+    end);
+  T.FreeOnTerminate := False;
+  try
+    T.Start;
+    T.WaitFor;
+  finally
+    T.Free;
+  end;
+  CheckEquals(2, L.ErrorCount, 'error lines');
+  CheckEquals(1, L.ExpectedErrorCount, 'expected error lines');
+  CheckEquals(1, L.UnexpectedErrorCount, 'unexpected error lines');
+  Check(Pos('background thread', L.UnexpectedErrorText) > 0,
+    'unexpected error text recorded: ' + L.UnexpectedErrorText);
+  CheckEquals(1, L.CountContaining('just a warning'), 'warning line recorded');
 end;
 
 { ---------------------------------------------------------------------------
@@ -263,6 +309,7 @@ begin
       CheckEquals('sess-1', WrittenParamString(F.Transport, 2, 'sessionId'),
         'session/prompt carries the session id');
       CheckEquals('', F.Transport.CallbackFailure, 'in-process agent script errors');
+      F.Finish;
     finally
       F.Free;
     end;
@@ -375,11 +422,17 @@ begin
       CheckEquals(1, TInterlocked.CompareExchange(Disconnects, 0, 0),
         'OnDisconnected must fire exactly once (disconnect, then Stop)');
     finally
-      { Stop fails anything still pending, so the threads can be joined. }
-      F.Agent.Stop;
+      { Only reached with live prompt threads when a check above failed.
+        Fail their requests through the transport first (the reader treats
+        the error as a disconnect), join them, and stop the agent last:
+        Stop frees the peer that a still-waiting thread would touch. }
+      if TInterlocked.CompareExchange(Done, 0, 0) < 2 then
+        F.Transport.InjectError('test teardown');
       JoinThread(ThreadA);
       JoinThread(ThreadB);
+      F.Agent.Stop;
     end;
+    F.Finish;
   finally
     F.Free;
   end;
@@ -417,6 +470,7 @@ begin
       in the ACP_FASTMM_FULLDEBUG build. }
     FreeAndNil(F.Agent);
     Check(F.Agent = nil, 'agent freed');
+    F.Finish;
   finally
     F.Free;
   end;
@@ -440,6 +494,7 @@ begin
     AuditPath := F.Agent.AuditLog.FilePath;
     F.Agent.Stop;
     FreeAndNil(F.Agent); { closes the audit file }
+    F.Finish;
   finally
     F.Free;
   end;
@@ -502,12 +557,46 @@ begin
       CheckEquals(1, R2.Count, 'session 2 event count');
       CheckEquals('one', R1.Text(0), 'session 1 event');
       CheckEquals('two', R2.Text(0), 'session 2 event');
+      F.Finish;
     finally
       F.Free;
     end;
   finally
     R2.Free;
     R1.Free;
+  end;
+end;
+
+procedure Test_Ses08_CallbackErrorReachesTestLog;
+var
+  F: TAgentFixture;
+  Session: TAcpSession;
+begin
+  { The reader thread swallows exceptions raised by OnEvent and only logs
+    them. This checks that the fixture's logger sees such an exception, i.e.
+    that a product-thread failure cannot pass unnoticed. The error is
+    declared as expected, so it does not fail the test. }
+  F := TAgentFixture.Create(TestTempDir, '-');
+  try
+    F.Log.ExpectError('Event callback error');
+    F.Start;
+    Session := F.Agent.NewSession(TestTempDir);
+    Session.OnEvent :=
+      procedure(const Event: TAcpEvent)
+      begin
+        raise Exception.Create('deliberate callback failure');
+      end;
+    F.Script.SendSessionUpdate(Session.SessionId, AgentMessageChunk('boom'));
+    Check(WaitUntil(
+      function: Boolean
+      begin
+        Result := F.Log.ExpectedErrorCount >= 1;
+      end, 3000), 'the OnEvent exception was not reported through the agent logger');
+    Check(F.Log.CountContaining('deliberate callback failure') >= 1,
+      'the logged line carries the exception message');
+    F.Finish;
+  finally
+    F.Free;
   end;
 end;
 
@@ -528,6 +617,7 @@ begin
     F.Agent.Stop;
     CheckEquals(0, TInterlocked.CompareExchange(Disconnects, 0, 0),
       'a normal Stop must not be reported through OnDisconnected');
+    F.Finish;
   finally
     F.Free;
   end;
@@ -540,7 +630,7 @@ initialization
     SUITE_DEFAULT, Test_Bst02_InjectErrorEndsRead);
   RegisterTest('BST-03', 'BUG-32 byte stream: SendLine, Close and Start semantics',
     SUITE_DEFAULT, Test_Bst03_SendLineAndClose);
-  RegisterTest('BST-04', 'BUG-32 byte stream: framing parity with TAcpStdioTransport',
+  RegisterTest('BST-04', 'BUG-32 byte stream: framing self-check of the double (copy of TAcpStdioTransport rules)',
     SUITE_DEFAULT, Test_Bst04_FramingParity);
   RegisterTest('BST-05', 'BUG-32 byte stream: message size limit',
     SUITE_DEFAULT, Test_Bst05_MaxMessageSize);
@@ -554,6 +644,10 @@ initialization
     SUITE_DEFAULT, Test_Ses04_StopAndFreeRelease);
   RegisterTest('SES-05', 'BUG-32 injected mode: no process, audit exit marked injected_transport',
     SUITE_DEFAULT, Test_Ses05_InjectedModeReportsNoProcess);
+  RegisterTest('LOG-01', 'Test logger: error lines classified as expected / unexpected',
+    SUITE_DEFAULT, Test_Log01_RecorderClassifiesErrors);
+  RegisterTest('SES-08', 'BUG-32 fixture: an exception swallowed on the reader thread reaches the test log',
+    SUITE_DEFAULT, Test_Ses08_CallbackErrorReachesTestLog);
   RegisterTest('SES-06', 'BUG-32 session/update routed by sessionId, unknown id ignored',
     SUITE_DEFAULT, Test_Ses06_UpdatesRoutedBySessionId);
   RegisterTest('SES-07', 'BUG-46 normal Stop must not fire OnDisconnected',

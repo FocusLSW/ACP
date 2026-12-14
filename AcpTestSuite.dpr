@@ -34,6 +34,7 @@ uses
   Acp.AuditLog in 'ACP\Acp.AuditLog.pas',
   Acp.PathFence in 'ACP\Acp.PathFence.pas',
   Acp.MemoryTransport in 'Tests\Acp.MemoryTransport.pas',
+  Acp.TestLogger in 'Tests\Acp.TestLogger.pas',
   Acp.TestFramework in 'Tests\Acp.TestFramework.pas',
   Acp.Tests.Legacy in 'Tests\Acp.Tests.Legacy.pas',
   Acp.ByteStreamTransport in 'Tests\Acp.ByteStreamTransport.pas',

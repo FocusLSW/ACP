@@ -45,7 +45,8 @@ uses
   Acp.AuditLog,
   Acp.PathFence,
   Acp.MemoryTransport,
-  Acp.TestFramework;
+  Acp.TestFramework,
+  Acp.TestLogger;
 
 const
   { CreateSymbolicLinkW flags (winbase.h). Declared here so the test does not
@@ -1228,6 +1229,7 @@ var
   Result_: TAcpPromptResult;
   Ws: string;
   i: Integer;
+  Logger: ITestLogRecorder;
 begin
   Ws := TestTempDir;
   Check(ForceDirectories(AuditDir), 'audit directory created');
@@ -1246,7 +1248,10 @@ begin
   Config.PromptTimeoutMs := 15000;
   Config.ShutdownTimeoutMs := 5000;
 
-  Agent := TAcpAgent.Create(Config, nil);
+  { Errors caught on the agent's threads are only visible through the
+    logger; an unexpected one fails the running test. }
+  Logger := NewTestLogRecorder;
+  Agent := TAcpAgent.Create(Config, Logger);
   try
     { Do NOT set PermissionPolicy explicitly: the agent must build a
       mode-based policy from Config.PermissionMode. }
@@ -1269,6 +1274,7 @@ begin
   finally
     Agent.Free;
   end;
+  Logger.CheckNoUnexpectedErrors('agent error log');
 end;
 
 { Scans an audit log for the last decision entry with one of the given event
