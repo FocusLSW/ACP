@@ -23,11 +23,13 @@ type
     FConfigOptionsLock: TCriticalSection;
     { Ownership bookkeeping, guarded by the owning agent's FSessionsLock. }
     FDispatchCount: Integer;   { session/update dispatches in progress }
+    FPromptCount: Integer;     { Prompt calls in progress (not the state: Cancel changes that) }
     FCloseRequested: Boolean;  { removed from the agent; freed when FDispatchCount drops to 0 }
     FReleaseAllowed: Boolean;  { set by TAcpAgent right before it frees the session }
     procedure SetState(Value: TAcpSessionState);
     function GetConfigOptions: TArray<TAcpSessionConfigOption>;
     procedure UpdateConfigOptions(const NewOptions: TArray<TAcpSessionConfigOption>);
+    function RunPrompt(const Prompt: TJSONArray; TimeoutMs: Cardinal): TAcpPromptResult;
   public
     constructor Create(Agent: TAcpAgent; const SessionId: string);
     destructor Destroy; override;
@@ -125,10 +127,12 @@ type
       session/update for it is being dispatched at that moment (e.g. when
       called from its own OnEvent), the free is deferred until that dispatch
       returns. Raises EAcpSessionError if the session is not open on this
-      agent or a prompt is running on it (cancel and wait first). Do not
-      call it from an OnEvent callback when the agent advertises
-      session/close: the request would wait on the thread that delivers its
-      own response. }
+      agent or a Prompt call on it has not returned yet (after Cancel, wait
+      for Prompt to return first). When called on the JSON-RPC reader
+      thread (OnEvent, a permission policy, OnRawMessage, OnDisconnected)
+      session/close is not sent, because its response could only be read
+      by that same thread; the session is still closed locally and a
+      warning is logged. Must not run concurrently with Stop or Destroy. }
     procedure CloseSession(var Session: TAcpSession);
     property InitializeResult: TAcpInitializeResult read FInitializeResult;
     function ProcessId: DWORD;
@@ -218,6 +222,33 @@ begin
 end;
 
 function TAcpSession.Prompt(const Prompt: TJSONArray; TimeoutMs: Cardinal): TAcpPromptResult;
+begin
+  { CloseSession refuses to close while FPromptCount is not zero. The check
+    and the increment happen under the lock CloseSession uses, so a prompt
+    can neither start on a session that is being closed nor be overtaken by
+    a close. The count is the only reliable "Prompt in progress" signal:
+    Cancel changes the state while Prompt is still waiting. }
+  FAgent.FSessionsLock.Enter;
+  try
+    if FCloseRequested then
+      raise EAcpSessionError.Create('Session is closed or failed');
+    Inc(FPromptCount);
+  finally
+    FAgent.FSessionsLock.Leave;
+  end;
+  try
+    Result := RunPrompt(Prompt, TimeoutMs);
+  finally
+    FAgent.FSessionsLock.Enter;
+    try
+      Dec(FPromptCount);
+    finally
+      FAgent.FSessionsLock.Leave;
+    end;
+  end;
+end;
+
+function TAcpSession.RunPrompt(const Prompt: TJSONArray; TimeoutMs: Cardinal): TAcpPromptResult;
 var
   Params: TJSONObject;
   Response: TJSONObject;
@@ -684,13 +715,20 @@ begin
   try
     SessionId := RequireString(Response, 'sessionId');
     Result := TAcpSession.Create(Self, SessionId);
-    Result.UpdateConfigOptions(ParseConfigOptions(Response));
-
-    FSessionsLock.Enter;
     try
-      FSessions.Add(SessionId, Result);
-    finally
-      FSessionsLock.Leave;
+      Result.UpdateConfigOptions(ParseConfigOptions(Response));
+
+      FSessionsLock.Enter;
+      try
+        { Raises if the agent repeated the id of a registered session. }
+        FSessions.Add(SessionId, Result);
+      finally
+        FSessionsLock.Leave;
+      end;
+    except
+      { Not registered, so nothing else can reach it. }
+      ReleaseSessionObject(Result);
+      raise;
     end;
 
     if Assigned(FAuditLog) then
@@ -778,9 +816,12 @@ begin
       end;
     if not Registered then
       raise EAcpSessionError.Create('Session is not open on this agent');
-    if Target.GetState = assRunning then
+    { Not the session state: Cancel moves it to cancelling while Prompt is
+      still waiting on another thread and will touch the session when it
+      returns. }
+    if Target.FPromptCount > 0 then
       raise EAcpSessionError.Create(
-        'Cannot close a session while a prompt is running on it');
+        'Cannot close a session while a Prompt call on it has not returned');
 
     SessionId := Target.FSessionId;
     FSessions.Remove(SessionId);
@@ -797,6 +838,15 @@ begin
   SendClose := (FState = aasReady) and Assigned(FPeer) and
     Assigned(FInitializeResult) and
     FInitializeResult.AgentCapabilities.SessionClose;
+  if SendClose and FPeer.IsReaderThread then
+  begin
+    { The response could only be read by this thread: waiting for it would
+      block every session until the request timed out. Close locally only. }
+    SendClose := False;
+    if Assigned(FLogger) then
+      FLogger.Log(llWarn, 'session/close not sent for ' + SessionId +
+        ': CloseSession was called on the JSON-RPC reader thread');
+  end;
   if SendClose then
   begin
     Params := TJSONObject.Create;

@@ -493,9 +493,9 @@ initialization
   RegisterTest('SCL-06', 'BUG-08 CloseSession is refused while a prompt runs',
     SUITE_DEFAULT, Test_Scl06_CloseRefusedWhilePromptRuns);
   RegisterTest('SCL-07', 'BUG-08 CloseSession is refused after Cancel while the prompt still runs',
-    SUITE_PENDING_FIX, Test_Scl07_CloseRefusedAfterCancelWhilePromptRuns);
+    SUITE_DEFAULT, Test_Scl07_CloseRefusedAfterCancelWhilePromptRuns);
   RegisterTest('SCL-08', 'BUG-08 CloseSession on the reader thread does not wait for session/close',
-    SUITE_PENDING_FIX, Test_Scl08_CloseOnReaderThreadDoesNotWait);
+    SUITE_DEFAULT, Test_Scl08_CloseOnReaderThreadDoesNotWait);
   RegisterTest('SCL-09', 'BUG-08 repeated sessionId: NewSession raises and releases the new object',
     SUITE_DEFAULT, Test_Scl09_DuplicateSessionIdIsRejectedWithoutLeak);
 end.
