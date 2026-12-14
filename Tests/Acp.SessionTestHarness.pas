@@ -44,11 +44,14 @@ type
     FHoldPrompts: Boolean;
     FByteByByte: Boolean;
     FUseCrLf: Boolean;
+    FFixedSessionId: string;
     procedure HandleLine(const ALine: UTF8String);
     procedure Respond(const IdJson, ResultJson: string);
     procedure RespondError(const IdJson: string; Code: Integer; const Msg: string);
     function GetFlag(Index: Integer): Boolean;
     procedure SetFlag(Index: Integer; Value: Boolean);
+    function GetFixedSessionId: string;
+    procedure SetFixedSessionId(const Value: string);
   public
     constructor Create(const Transport: IAcpByteStreamTransport);
     destructor Destroy; override;
@@ -66,6 +69,9 @@ type
     property ByteByByte: Boolean index 2 read GetFlag write SetFlag;
     { Lines end with CR LF instead of LF. }
     property UseCrLf: Boolean index 3 read GetFlag write SetFlag;
+    { When not empty, every session/new is answered with this id (to test a
+      misbehaving agent that repeats an id). }
+    property FixedSessionId: string read GetFixedSessionId write SetFixedSessionId;
   end;
 
   { Thread-safe collector for TAcpSession.OnEvent. }
@@ -312,6 +318,26 @@ begin
   end;
 end;
 
+function TInProcessAgent.GetFixedSessionId: string;
+begin
+  FLock.Enter;
+  try
+    Result := FFixedSessionId;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TInProcessAgent.SetFixedSessionId(const Value: string);
+begin
+  FLock.Enter;
+  try
+    FFixedSessionId := Value;
+  finally
+    FLock.Leave;
+  end;
+end;
+
 procedure TInProcessAgent.Emit(const Json: string);
 var
   Bytes: TBytes;
@@ -395,10 +421,13 @@ begin
       try
         Inc(FSessionCounter);
         N := FSessionCounter;
+        Sid := FFixedSessionId;
       finally
         FLock.Leave;
       end;
-      Respond(IdJson, '{"sessionId":' + JsonQuote('sess-' + IntToStr(N)) + '}');
+      if Sid = '' then
+        Sid := 'sess-' + IntToStr(N);
+      Respond(IdJson, '{"sessionId":' + JsonQuote(Sid) + '}');
     end
     else if Method = 'session/prompt' then
     begin
