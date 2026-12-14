@@ -166,5 +166,5 @@ initialization
   RegisterTest('UPD-01', 'BUG-19 one audit session_event entry per session/update',
     SUITE_DEFAULT, Test_Upd01_OneAuditEntryPerUpdate);
   RegisterTest('UPD-02', 'BUG-19 session/update audit payload is released (no per-update heap growth)',
-    SUITE_PENDING_FIX, Test_Upd02_UpdatePayloadReleased);
+    SUITE_DEFAULT, Test_Upd02_UpdatePayloadReleased);
 end.
