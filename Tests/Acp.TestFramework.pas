@@ -24,7 +24,24 @@ unit Acp.TestFramework;
   Command line:
     <program> [--suite=<name>[,<name>...]|all] [--run-one=<Id>] [--isolate]
               [--strict] [--junit=<path>] [--json=<path>] [--list]
-              [--timeout-ms=<N>]
+              [--timeout-ms=<N>] [--data-dir=<path>]
+
+  Test data (TestDataDir): the repository's Tests folder, which holds
+  scenarios\ and fixtures\. It is taken from, in this order:
+    1. --data-dir=<path>;
+    2. the ACP_TEST_DATA environment variable;
+    3. a search upwards from the executable's folder for the first
+       <folder>\Tests that contains scenarios\.
+  An explicit value (1 or 2) that does not exist is a runner error (exit 2).
+  When nothing is found TestDataDir returns '' and tests that need the data
+  call Skip. --isolate passes the resolved folder to every child.
+
+  FastMM event logs under --isolate: FastMM4 (FullDebugMode) writes
+  <exe>_MemoryManager_EventLog.txt next to the executable. After each child
+  process ends the parent renames that file to
+  <exe>.test-<Id>_MemoryManager_EventLog.txt and reports the test as FAIL,
+  so every log written by a child belongs to exactly one test. Logs written
+  by the parent itself or by other programs keep their own names.
 
   Check* may be called from a background thread; a failure there is recorded
   and the test is reported FAIL even if the exception is caught by the thread.
@@ -60,6 +77,9 @@ function WaitUntil(const Condition: TFunc<Boolean>; DeadlineMs: Cardinal;
   PollMs: Cardinal = 5): Boolean;
 function TestTempDir: string;   // fresh per test, removed after the test
 function TestExeDir: string;    // folder of the running test executable
+// Repository Tests folder (holds scenarios\ and fixtures\), with a trailing
+// path delimiter; '' when it was not found. See the unit header.
+function TestDataDir: string;
 
 // Parses the command line, runs the selected tests, writes reports.
 // Returns the process exit code (0 / 1 / 2).
@@ -78,6 +98,9 @@ const
   DEFAULT_TIMEOUT_MS = 60000;
   CHILD_GRACE_MS = 10000;
   ISOLATED_CHILD_ENV = 'ACP_TEST_ISOLATED_CHILD';
+  DATA_DIR_ENV = 'ACP_TEST_DATA';
+  DATA_MARKER_SUBDIR = 'scenarios';
+  FASTMM_LOG_SUFFIX = '_MemoryManager_EventLog.txt';
   REPORT_SCHEMA = 'acp-test-report/1';
   SUITE_ALL = 'all';
 
@@ -112,6 +135,7 @@ type
     JsonPath: string;
     ListOnly: Boolean;
     TimeoutMs: Cardinal;
+    DataDir: string;
     ShowHelp: Boolean;
   end;
 
@@ -155,6 +179,8 @@ var
   GRunOptions: TRunnerOptions;
   GRunStartedUtc: string = '';
   GRunQuiet: Boolean = False;
+  { Resolved test data folder, without a trailing delimiter; '' = not found. }
+  GDataDir: string = '';
 
 { ---------------------------------------------------------------------------
   Small helpers
@@ -557,6 +583,97 @@ begin
   Result := IncludeTrailingPathDelimiter(ExtractFilePath(ExpandFileName(ParamStr(0))));
 end;
 
+function TestDataDir: string;
+begin
+  if GDataDir = '' then
+    Result := ''
+  else
+    Result := IncludeTrailingPathDelimiter(GDataDir);
+end;
+
+{ Walks up from StartDir and returns the first <folder>\Tests that contains a
+  scenarios folder (without a trailing delimiter); '' when there is none. }
+function FindDataDirFrom(const StartDir: string): string;
+var
+  Dir, Parent, Candidate: string;
+  Level: Integer;
+begin
+  Result := '';
+  Dir := ExcludeTrailingPathDelimiter(ExpandFileName(StartDir));
+  Level := 0;
+  while (Dir <> '') and (Level < 64) do
+  begin
+    Candidate := IncludeTrailingPathDelimiter(Dir) + 'Tests';
+    if DirectoryExists(IncludeTrailingPathDelimiter(Candidate) + DATA_MARKER_SUBDIR) then
+      Exit(Candidate);
+    Parent := ExcludeTrailingPathDelimiter(ExtractFilePath(Dir));
+    if (Parent = '') or SameText(Parent, Dir) then
+      Break;
+    Dir := Parent;
+    Inc(Level);
+  end;
+end;
+
+{ --data-dir, then ACP_TEST_DATA, then FindDataDirFrom(TestExeDir). Returns
+  False (and sets Error) only when an explicit value does not exist. }
+function ResolveDataDir(const Options: TRunnerOptions; out Dir, Error: string): Boolean;
+var
+  EnvValue: string;
+begin
+  Result := False;
+  Dir := '';
+  Error := '';
+  if Options.DataDir <> '' then
+  begin
+    if not DirectoryExists(Options.DataDir) then
+    begin
+      Error := '--data-dir does not exist: ' + Options.DataDir;
+      Exit;
+    end;
+    Dir := ExcludeTrailingPathDelimiter(Options.DataDir);
+    Exit(True);
+  end;
+  EnvValue := Trim(System.SysUtils.GetEnvironmentVariable(DATA_DIR_ENV));
+  if EnvValue <> '' then
+  begin
+    EnvValue := ExpandFileName(EnvValue);
+    if not DirectoryExists(EnvValue) then
+    begin
+      Error := DATA_DIR_ENV + ' does not exist: ' + EnvValue;
+      Exit;
+    end;
+    Dir := ExcludeTrailingPathDelimiter(EnvValue);
+    Exit(True);
+  end;
+  Dir := FindDataDirFrom(TestExeDir);
+  Result := True;
+end;
+
+{ FastMM4 names its event log after the executable: <exe without .exe> +
+  FASTMM_LOG_SUFFIX. Id = '' gives that default name, otherwise the per-test
+  name the parent of an --isolate run renames it to. }
+function FastMMLogPathFor(const ExePath, Id: string): string;
+begin
+  Result := ChangeFileExt(ExpandFileName(ExePath), '');
+  if Id <> '' then
+    Result := Result + '.test-' + Id;
+  Result := Result + FASTMM_LOG_SUFFIX;
+end;
+
+{ Moves the log at DefaultPath (if any) to TestPath. Returns True when there
+  was a log; Error is set when it exists but could not be moved. }
+function ClaimFastMMLog(const DefaultPath, TestPath: string; out Error: string): Boolean;
+begin
+  Error := '';
+  Result := FileExists(DefaultPath);
+  if not Result then
+    Exit;
+  if not MoveFileEx(PChar(DefaultPath), PChar(TestPath),
+    MOVEFILE_REPLACE_EXISTING or MOVEFILE_COPY_ALLOWED) then
+    Error := Format('cannot rename %s to %s (GetLastError=%d)',
+      [ExtractFileName(DefaultPath), ExtractFileName(TestPath), GetLastError]);
+end;
+
 { ---------------------------------------------------------------------------
   Executing one test
   --------------------------------------------------------------------------- }
@@ -951,6 +1068,26 @@ begin
   Result := '"' + S + '"';
 end;
 
+{ Called after an isolated child has ended: a FastMM event log it left behind
+  is renamed after the test and makes the test FAIL. }
+procedure AttachFastMMLog(const Id: string; var O: TTestOutcome);
+var
+  TestLog, Error, Note: string;
+begin
+  TestLog := FastMMLogPathFor(ParamStr(0), Id);
+  if not ClaimFastMMLog(FastMMLogPathFor(ParamStr(0), ''), TestLog, Error) then
+    Exit;
+  if Error <> '' then
+    Note := 'FastMM event log written while this test ran, but ' + Error
+  else
+    Note := 'FastMM event log written by this test''s process: ' + ExtractFileName(TestLog);
+  if O.Message <> '' then
+    O.Message := Note + ' | ' + O.Message
+  else
+    O.Message := Note;
+  O.Kind := trFail;
+end;
+
 { Reads the single-test report a child wrote. Returns '' on success. }
 function ReadChildReport(const Path, ExpectedId: string; var O: TTestOutcome): string;
 var
@@ -1051,6 +1188,10 @@ begin
     ' --run-one=' + T.Id +
     ' ' + QuoteArg('--json=' + JsonPath) +
     ' --timeout-ms=' + IntToStr(Options.TimeoutMs);
+  { '\.' keeps a trailing backslash away from the closing quote. }
+  if GDataDir <> '' then
+    CmdLine := CmdLine + ' ' + QuoteArg('--data-dir=' +
+      IncludeTrailingPathDelimiter(GDataDir) + '.');
   UniqueString(CmdLine);
 
   FillChar(SI, SizeOf(SI), 0);
@@ -1096,6 +1237,7 @@ begin
         [WaitMs]);
       if FileExists(JsonPath) then
         System.SysUtils.DeleteFile(JsonPath);
+      AttachFastMMLog(T.Id, O);
       Exit;
     end;
     ChildExit := 0;
@@ -1129,6 +1271,7 @@ begin
       [ResultKindToString(O.Kind), O.Message]);
     O.Kind := trFail;
   end;
+  AttachFastMMLog(T.Id, O);
 end;
 
 { ---------------------------------------------------------------------------
@@ -1174,6 +1317,8 @@ procedure PrintUsage;
 begin
   Writeln('Usage: ', ProgramName, ' [--suite=<name>[,<name>...]|all] [--run-one=<Id>] [--isolate]');
   Writeln('       [--strict] [--junit=<path>] [--json=<path>] [--list] [--timeout-ms=<N>]');
+  Writeln('       [--data-dir=<path>]   (test data folder; default: ', DATA_DIR_ENV,
+    ' or the nearest <folder>\Tests\scenarios above the executable)');
   Writeln('Suites: ', SUITE_DEFAULT, ', ', SUITE_PENDING_FIX, ', ', SUITE_FS_NTFS, ', ',
     SUITE_STRESS, ', ', SUITE_SOAK, ', ', SUITE_REAL_AGENT, ', ', SUITE_ALL,
     ' (all excludes ', SUITE_REAL_AGENT, ')');
@@ -1197,6 +1342,7 @@ begin
   Options.JsonPath := '';
   Options.ListOnly := False;
   Options.TimeoutMs := DEFAULT_TIMEOUT_MS;
+  Options.DataDir := '';
   Options.ShowHelp := False;
 
   for i := 1 to ParamCount do
@@ -1261,6 +1407,15 @@ begin
         Exit;
       end;
       Options.TimeoutMs := Cardinal(N);
+    end
+    else if TryArgValue(A, '--data-dir=', V) then
+    begin
+      if Trim(V) = '' then
+      begin
+        Error := 'Empty --data-dir value';
+        Exit;
+      end;
+      Options.DataDir := ExpandFileName(Trim(V));
     end
     else
     begin
@@ -1328,6 +1483,11 @@ begin
     PrintUsage;
     Exit(EXIT_OK);
   end;
+  if not ResolveDataDir(Options, GDataDir, Error) then
+  begin
+    Writeln(ErrOutput, Error);
+    Exit(EXIT_RUNNER_ERROR);
+  end;
 
   Selected := TList<TRegisteredTest>.Create;
   try
@@ -1374,6 +1534,11 @@ begin
       if Options.Isolate then
       begin
         SetEnvironmentVariable(PChar(ISOLATED_CHILD_ENV), PChar('1'));
+        { A log that exists before the first child belongs to no test of
+          this run; move it aside so it is not attributed to one. }
+        ClaimFastMMLog(FastMMLogPathFor(ParamStr(0), ''),
+          FastMMLogPathFor(ParamStr(0), 'before-run'), Error);
+        Error := '';
         for i := 0 to Selected.Count - 1 do
         begin
           T := Selected[i];
@@ -1665,6 +1830,50 @@ begin
   CheckEquals(1, ComputeExitCode(A, True), 'SKIP blocks under --strict');
 end;
 
+procedure SelfTestDataDirSearch;
+var
+  Root, Deep, Dir, Error: string;
+  Opt: TRunnerOptions;
+begin
+  Root := IncludeTrailingPathDelimiter(TestTempDir) + 'repo';
+  Check(ForceDirectories(Root + '\Tests\scenarios'), 'create Tests\scenarios');
+  Deep := Root + '\validation-out\run\bin';
+  Check(ForceDirectories(Deep), 'create nested output folder');
+  CheckEquals(Root + '\Tests', FindDataDirFrom(Deep), 'found from a nested output folder');
+  CheckEquals(Root + '\Tests', FindDataDirFrom(Root), 'found from the repository root');
+  CheckEquals(Root + '\Tests', FindDataDirFrom(Root + '\Tests'), 'found from Tests itself');
+
+  Opt := Default(TRunnerOptions);
+  Opt.DataDir := Root + '\missing';
+  Check(not ResolveDataDir(Opt, Dir, Error), 'a --data-dir that does not exist is an error');
+  Check(Pos('--data-dir', Error) > 0, 'error names --data-dir, got: ' + Error);
+  Opt.DataDir := Root + '\Tests\';
+  Check(ResolveDataDir(Opt, Dir, Error), 'an existing --data-dir is accepted: ' + Error);
+  CheckEquals(Root + '\Tests', Dir, '--data-dir wins and loses its trailing delimiter');
+end;
+
+procedure SelfTestFastMMLogClaim;
+var
+  Dir, DefaultLog, TestLog, Error: string;
+begin
+  CheckEquals('C:\b\Prog_MemoryManager_EventLog.txt',
+    FastMMLogPathFor('C:\b\Prog.exe', ''), 'default FastMM log name');
+  CheckEquals('C:\b\Prog.test-T-1_x_MemoryManager_EventLog.txt',
+    FastMMLogPathFor('C:\b\Prog.exe', 'T-1_x'), 'per-test FastMM log name');
+
+  Dir := IncludeTrailingPathDelimiter(TestTempDir);
+  DefaultLog := FastMMLogPathFor(Dir + 'Prog.exe', '');
+  TestLog := FastMMLogPathFor(Dir + 'Prog.exe', 'T1');
+  Check(not ClaimFastMMLog(DefaultLog, TestLog, Error), 'no log: nothing claimed');
+  CheckEquals('', Error, 'no error without a log');
+  TFile.WriteAllText(DefaultLog, 'first');
+  TFile.WriteAllText(TestLog, 'stale');
+  Check(ClaimFastMMLog(DefaultLog, TestLog, Error), 'log claimed');
+  CheckEquals('', Error, 'claim succeeded');
+  Check(not FileExists(DefaultLog), 'default log moved away');
+  CheckEquals('first', TFile.ReadAllText(TestLog), 'per-test log replaced with the new content');
+end;
+
 procedure RegisterSelfTests;
 begin
   RegisterTest('RUNNER01', 'Runner: EInvalidPointer is reported as FAIL', SUITE_DEFAULT, SelfTestInvalidPointer);
@@ -1676,6 +1885,8 @@ begin
   RegisterTest('RUNNER07', 'Runner: per-test temp dir is removed', SUITE_DEFAULT, SelfTestTempDir);
   RegisterTest('RUNNER08', 'Runner: JSON/XML escaping', SUITE_DEFAULT, SelfTestEscaping);
   RegisterTest('RUNNER09', 'Runner: exit code rules', SUITE_DEFAULT, SelfTestExitCodes);
+  RegisterTest('RUNNER10', 'Runner: test data folder resolution', SUITE_DEFAULT, SelfTestDataDirSearch);
+  RegisterTest('RUNNER11', 'Runner: FastMM log naming and per-test claim', SUITE_DEFAULT, SelfTestFastMMLogClaim);
 end;
 
 initialization
