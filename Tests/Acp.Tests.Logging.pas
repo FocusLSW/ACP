@@ -6,10 +6,7 @@ unit Acp.Tests.Logging;
   SetStdHandle, logs one line and checks what reached each file. This
   covers the redirected (file / pipe) write path. Writing to a real
   console window cannot be read back in-process; that path is checked
-  manually as described in the Windows validation guide.
-
-  Tests registered in SUITE_PENDING_FIX assert the behaviour after the fix
-  and are expected to FAIL on the current code. }
+  manually as described in the Windows validation guide. }
 
 interface
 
@@ -101,7 +98,7 @@ end;
 
 initialization
   RegisterTest('LOG-01', 'BUG-44 console logger writes the whole UTF-8 line to stderr, nothing to stdout',
-    SUITE_PENDING_FIX, Test_Log01_WritesWholeUtf8LineToStdErr);
+    SUITE_DEFAULT, Test_Log01_WritesWholeUtf8LineToStdErr);
   RegisterTest('LOG-02', 'BUG-44 console logger without a stderr handle does not raise',
     SUITE_DEFAULT, Test_Log02_NoStdErrHandleIsHarmless);
 end.
