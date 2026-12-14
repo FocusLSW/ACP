@@ -5,8 +5,8 @@ unit Acp.Tests.JsonRpc;
 
   RPC-xx: one test per malformed or unusual message shape.
 
-  Tests registered in SUITE_PENDING_FIX assert the behaviour after the fix
-  and are expected to FAIL on the current code. }
+  All tests are in the default suite: they describe the behaviour of the
+  fixed peer. }
 
 interface
 
@@ -491,29 +491,29 @@ end;
 
 initialization
   RegisterTest('RPC-01', 'BUG-41 error object without code gets a fixed default code',
-    SUITE_PENDING_FIX, Test_Rpc01_ErrorWithoutCode);
+    SUITE_DEFAULT, Test_Rpc01_ErrorWithoutCode);
   RegisterTest('RPC-02', 'BUG-41 non-numeric error code gets a fixed default code',
-    SUITE_PENDING_FIX, Test_Rpc02_ErrorCodeNotNumber);
+    SUITE_DEFAULT, Test_Rpc02_ErrorCodeNotNumber);
   RegisterTest('RPC-03', 'BUG-41 non-integer error code still completes the request',
-    SUITE_PENDING_FIX, Test_Rpc03_ErrorCodeNotInteger);
+    SUITE_DEFAULT, Test_Rpc03_ErrorCodeNotInteger);
   RegisterTest('RPC-04', 'BUG-41 error member that is a string is a protocol error',
-    SUITE_PENDING_FIX, Test_Rpc04_ErrorIsString);
+    SUITE_DEFAULT, Test_Rpc04_ErrorIsString);
   RegisterTest('RPC-05', 'BUG-41 error member that is an array is a protocol error',
-    SUITE_PENDING_FIX, Test_Rpc05_ErrorIsArray);
+    SUITE_DEFAULT, Test_Rpc05_ErrorIsArray);
   RegisterTest('RPC-06', 'BUG-41 result member that is an array is a protocol error',
-    SUITE_PENDING_FIX, Test_Rpc06_ResultIsArray);
+    SUITE_DEFAULT, Test_Rpc06_ResultIsArray);
   RegisterTest('RPC-07', 'BUG-41 result member that is a string is a protocol error',
-    SUITE_PENDING_FIX, Test_Rpc07_ResultIsString);
+    SUITE_DEFAULT, Test_Rpc07_ResultIsString);
   RegisterTest('RPC-08', 'BUG-41 error null without result is a protocol error',
-    SUITE_PENDING_FIX, Test_Rpc08_ErrorNullOnly);
+    SUITE_DEFAULT, Test_Rpc08_ErrorNullOnly);
   RegisterTest('RPC-09', 'BUG-41 result null is an empty successful result',
     SUITE_DEFAULT, Test_Rpc09_ResultNullIsEmptySuccess);
   RegisterTest('RPC-10', 'BUG-41 error null next to a result is a success',
     SUITE_DEFAULT, Test_Rpc10_ErrorNullWithResultIsSuccess);
   RegisterTest('RPC-11', 'BUG-41 error response with null id is logged, not dropped or misattributed',
-    SUITE_PENDING_FIX, Test_Rpc11_NullIdErrorIsNotIgnored);
+    SUITE_DEFAULT, Test_Rpc11_NullIdErrorIsNotIgnored);
   RegisterTest('RPC-12', 'BUG-41 request with null id is rejected with -32600, not run as a notification',
-    SUITE_PENDING_FIX, Test_Rpc12_NullIdRequestIsNotANotification);
+    SUITE_DEFAULT, Test_Rpc12_NullIdRequestIsNotANotification);
   RegisterTest('RPC-13', 'BUG-41 handler exception text is logged locally, not sent to the agent',
-    SUITE_PENDING_FIX, Test_Rpc13_HandlerExceptionNotEchoed);
+    SUITE_DEFAULT, Test_Rpc13_HandlerExceptionNotEchoed);
 end.
