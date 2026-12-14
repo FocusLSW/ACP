@@ -72,6 +72,13 @@ type
     property ForceKilled: Boolean read FForceKilled;
   end;
 
+{ Resolves Exe the way TAcpProcess.Start does: an absolute path that exists
+  is used as is; otherwise every entry of PathList (';'-separated, like the
+  PATH environment variable) is tried with .exe, .cmd and .bat. Returns Exe
+  unchanged when nothing matches. Takes the path list as a parameter so it
+  can be tested without changing the process environment. }
+function AcpFindExecutableInPath(const Exe, PathList: string): string;
+
 implementation
 
 { TAcpProcessConfig }
@@ -206,9 +213,8 @@ begin
   inherited;
 end;
 
-function TAcpProcess.FindExecutable(const Exe: string): string;
+function AcpFindExecutableInPath(const Exe, PathList: string): string;
 var
-  FullPath: string;
   Paths: TArray<string>;
   i: Integer;
   TestPath: string;
@@ -227,7 +233,7 @@ begin
   Extensions[2] := '.bat';
 
   { Search in PATH }
-  Paths := GetEnvironmentVariable('PATH').Split([';']);
+  Paths := PathList.Split([';']);
   for i := Low(Paths) to High(Paths) do
   begin
     if Paths[i] = '' then Continue;
@@ -245,6 +251,11 @@ begin
 
   { If not found, return as-is and let CreateProcess handle the error }
   Result := Exe;
+end;
+
+function TAcpProcess.FindExecutable(const Exe: string): string;
+begin
+  Result := AcpFindExecutableInPath(Exe, GetEnvironmentVariable('PATH'));
 end;
 
 function TAcpProcess.BuildCommandLine: string;
