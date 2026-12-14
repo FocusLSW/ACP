@@ -94,6 +94,11 @@ type
     FRunId: string;
     FWorkspaceRoot: string;
     FTimeoutCount: Integer;
+    { run_summary counters of the current run (updated with TInterlocked). }
+    FAllowCount: Integer;
+    FDenyCount: Integer;
+    FCancelCount: Integer;
+    FErrorCount: Integer;
     procedure HandleSessionUpdate(const Params: TJSONObject);
     procedure HandlePermissionRequest(const Id: TAcpRpcId; const Params: TJSONObject; out Result: TJSONObject);
     procedure SetState(Value: TAcpAgentState);
@@ -233,6 +238,7 @@ begin
     begin
       SetState(assIdle);
       TInterlocked.Increment(FAgent.FTimeoutCount);
+      TInterlocked.Increment(FAgent.FErrorCount);
       if Assigned(FAgent.FAuditLog) then
       begin
         FAgent.FAuditLog.RecordSessionState(FSessionId, 'idle');
@@ -244,6 +250,7 @@ begin
     on E: Exception do
     begin
       SetState(assFailed);
+      TInterlocked.Increment(FAgent.FErrorCount);
       if Assigned(FAgent.FAuditLog) then
       begin
         FAgent.FAuditLog.RecordSessionState(FSessionId, 'failed');
@@ -257,6 +264,7 @@ end;
 procedure TAcpSession.Cancel;
 begin
   SetState(assCancelling);
+  TInterlocked.Increment(FAgent.FCancelCount);
   if Assigned(FAgent.FAuditLog) then
     FAgent.FAuditLog.RecordSessionState(FSessionId, 'cancelling');
   FAgent.FPeer.SendNotification('session/cancel',
@@ -334,6 +342,10 @@ begin
   FAuditLog := nil;
   FWorkspaceRoot := '';
   FTimeoutCount := 0;
+  FAllowCount := 0;
+  FDenyCount := 0;
+  FCancelCount := 0;
+  FErrorCount := 0;
 end;
 
 destructor TAcpAgent.Destroy;
@@ -399,6 +411,13 @@ begin
 
   SetState(aasStarting);
 
+  { run_summary counters start from zero for every run. }
+  FTimeoutCount := 0;
+  FAllowCount := 0;
+  FDenyCount := 0;
+  FCancelCount := 0;
+  FErrorCount := 0;
+
   { Create audit log for this run (never blocks main flow). }
   FWorkspaceRoot := ResolveWorkspaceRoot;
   AuditPath := ResolveAuditLogPath;
@@ -447,7 +466,10 @@ begin
   FPeer.OnDisconnected :=
     procedure
     begin
+      { Only fired for an unexpected disconnect: the peer does not call it
+        when Stop closes the transport. }
       SetState(aasFailed);
+      TInterlocked.Increment(FErrorCount);
       if Assigned(FAuditLog) then
         FAuditLog.RecordError('', 'Disconnected', 'Agent transport disconnected');
       if Assigned(FOnDisconnected) then
@@ -487,6 +509,7 @@ begin
     on E: Exception do
     begin
       SetState(aasFailed);
+      TInterlocked.Increment(FErrorCount);
       if Assigned(FAuditLog) then
         FAuditLog.RecordError('', E.ClassName, 'Initialize failed: ' + E.Message);
       raise EAcpInitializationError.Create('Initialize failed: ' + E.Message);
@@ -519,6 +542,7 @@ var
   Pid: DWORD;
   ExitCode: DWORD;
   ForceKilled: Boolean;
+  ExitStatus: TAcpExitStatus;
 begin
   if FState = aasStopped then Exit;
 
@@ -527,6 +551,9 @@ begin
   Pid := 0;
   ExitCode := 0;
   ForceKilled := False;
+  { No process (injected transport, or Start failed before creating one):
+    the process outcome is not applicable. }
+  ExitStatus := aesNotApplicable;
   if Assigned(FProcess) then
   begin
     Pid := FProcess.ProcessId;
@@ -544,6 +571,10 @@ begin
     FProcess.Stop(FConfig.ShutdownTimeoutMs);
     ExitCode := FProcess.GetExitCode;
     ForceKilled := FProcess.ForceKilled;
+    if (not ForceKilled) and (ExitCode = 0) then
+      ExitStatus := aesOk
+    else
+      ExitStatus := aesFailed;
     FreeAndNil(FProcess);
   end;
 
@@ -561,8 +592,9 @@ begin
     finally
       FSessionsLock.Leave;
     end;
-    FAuditLog.WriteRunSummary(SessionCount, 0, 0, FTimeoutCount, 0, 0,
-      FProcess = nil, ForceKilled);
+    { The peer threads have been joined above, so the counters are final. }
+    FAuditLog.WriteRunSummary(SessionCount, FAllowCount, FDenyCount,
+      FTimeoutCount, FCancelCount, FErrorCount, ExitStatus, ForceKilled);
     { Apply retention }
     if FConfig.AuditRetention > 0 then
       TAcpAuditLog.RetentOldLogs(ExtractFilePath(FAuditLog.FilePath),
@@ -627,6 +659,7 @@ begin
       on E: EAcpTimeoutError do
       begin
         TInterlocked.Increment(FTimeoutCount);
+        TInterlocked.Increment(FErrorCount);
         if Assigned(FAuditLog) then
         begin
           FAuditLog.RecordTimeout('', 'session/new');
@@ -636,6 +669,7 @@ begin
       end;
       on E: Exception do
       begin
+        TInterlocked.Increment(FErrorCount);
         if Assigned(FAuditLog) then
           FAuditLog.RecordError('', E.ClassName, E.Message);
         raise;
@@ -754,6 +788,11 @@ begin
   finally
     Req.Free;
   end;
+
+  if Decision.Allowed then
+    TInterlocked.Increment(FAllowCount)
+  else
+    TInterlocked.Increment(FDenyCount);
 
   { Record the decision (allowed or denied) with the reason. For WorkspaceWrite
     decisions that include path fence results, also record the detailed path

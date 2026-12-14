@@ -7,10 +7,7 @@ unit Acp.Tests.RunSummary;
   RUN-01/02 use the injected byte-stream transport. The permission
   decisions come from a stub policy that decides by toolCallId, so these
   tests depend on no permission mode or path logic. RUN-03/04 start
-  Tests\FakeAgent.exe and are skipped when it has not been built.
-
-  Tests registered in SUITE_PENDING_FIX assert the behaviour after the fix
-  and are expected to FAIL on the current code. }
+  Tests\FakeAgent.exe and are skipped when it has not been built. }
 
 interface
 
@@ -365,11 +362,11 @@ end;
 
 initialization
   RegisterTest('RUN-01', 'BUG-46 run_summary counts allow/deny; Stop is not a disconnect',
-    SUITE_PENDING_FIX, Test_Run01_SummaryCountsAndCleanStop);
+    SUITE_DEFAULT, Test_Run01_SummaryCountsAndCleanStop);
   RegisterTest('RUN-02', 'BUG-46 run_summary counts timeouts, cancels and errors',
-    SUITE_PENDING_FIX, Test_Run02_TimeoutCancelAndErrorCounts);
+    SUITE_DEFAULT, Test_Run02_TimeoutCancelAndErrorCounts);
   RegisterTest('RUN-03', 'BUG-46 clean FakeAgent exit: exit_code 0, process_exit_ok true',
     SUITE_DEFAULT, Test_Run03_CleanExitIsOk);
   RegisterTest('RUN-04', 'BUG-46 FakeAgent exit code 42 is recorded, process_exit_ok false',
-    SUITE_PENDING_FIX, Test_Run04_CrashExitCodeIsRecorded);
+    SUITE_DEFAULT, Test_Run04_CrashExitCodeIsRecorded);
 end.
