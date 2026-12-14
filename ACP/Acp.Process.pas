@@ -218,6 +218,7 @@ var
   Paths: TArray<string>;
   i: Integer;
   TestPath: string;
+  Dir: string;
   Extensions: array[0..2] of string;
 begin
   { If it's an absolute path, use directly }
@@ -236,14 +237,15 @@ begin
   Paths := PathList.Split([';']);
   for i := Low(Paths) to High(Paths) do
   begin
-    if Paths[i] = '' then Continue;
+    { Test the trimmed entry: a blank entry such as the middle one of
+      'C:\a; ;C:\b' must be skipped, not indexed. }
+    Dir := Trim(Paths[i]);
+    if Dir = '' then Continue;
+    Dir := IncludeTrailingPathDelimiter(Dir);
 
     for var ext in Extensions do
     begin
-      TestPath := Trim(Paths[i]);
-      if TestPath[Length(TestPath)] <> '\' then
-        TestPath := TestPath + '\';
-      TestPath := TestPath + Exe + ext;
+      TestPath := Dir + Exe + ext;
       if FileExists(TestPath) then
         Exit(TestPath);
     end;

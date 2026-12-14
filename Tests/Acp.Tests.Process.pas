@@ -3,10 +3,7 @@ unit Acp.Tests.Process;
 { Executable lookup tests (BUG-45). AcpFindExecutableInPath takes the PATH
   list as a parameter, so no test changes the process environment. The
   "executables" are empty files in the per-test temporary folder; nothing
-  is started.
-
-  Tests registered in SUITE_PENDING_FIX assert the behaviour after the fix
-  and are expected to FAIL on the current code. }
+  is started. }
 
 interface
 
@@ -77,9 +74,9 @@ end;
 
 initialization
   RegisterTest('PROC-01', 'BUG-45 executable lookup skips a blank PATH entry',
-    SUITE_PENDING_FIX, Test_Proc01_BlankEntryBetweenDirs);
+    SUITE_DEFAULT, Test_Proc01_BlankEntryBetweenDirs);
   RegisterTest('PROC-02', 'BUG-45 executable lookup skips empty and whitespace-only PATH entries',
-    SUITE_PENDING_FIX, Test_Proc02_OnlyWhitespaceEntries);
+    SUITE_DEFAULT, Test_Proc02_OnlyWhitespaceEntries);
   RegisterTest('PROC-03', 'BUG-45 executable lookup trims entries and accepts a trailing backslash',
     SUITE_DEFAULT, Test_Proc03_TrailingBackslashAndSpaces);
   RegisterTest('PROC-04', 'BUG-45 executable lookup returns an unknown name unchanged',
