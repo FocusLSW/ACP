@@ -1,0 +1,936 @@
+unit Acp.JsonRpc;
+
+interface
+
+uses
+  System.SysUtils, System.Classes, System.SyncObjs, System.Threading,
+  System.JSON, System.Generics.Collections, Winapi.Windows,
+  Acp.Types, Acp.Errors, Acp.JsonUtils, Acp.Logging, Acp.Transport;
+
+type
+  TAcpRpcId = record
+  private
+    FIsInteger: Boolean;
+    FIntValue: Int64;
+    FStrValue: string;
+  public
+    class function FromInt(Value: Int64): TAcpRpcId; static;
+    class function FromStr(const Value: string): TAcpRpcId; static;
+    function IsInteger: Boolean;
+    function AsInt: Int64;
+    function AsStr: string;
+    function ToJsonValue: TJSONValue;
+    function ToString: string;
+    function Equals(const Other: TAcpRpcId): Boolean;
+  end;
+
+  TAcpRpcMessageKind = (
+    mkRequest,
+    mkResponse,
+    mkNotification,
+    mkErrorResponse
+  );
+
+  TAcpPendingRequest = class
+  private
+    FId: TAcpRpcId;
+    FEvent: TEvent;
+    FResult: TJSONObject;
+    FError: EAcpJsonRpcError;
+    FCompleted: Boolean;
+    FCreatedAt: TDateTime;
+    FTimeoutMs: Cardinal;
+    FMethod: string;
+  public
+    constructor Create(const Id: TAcpRpcId; const Method: string; TimeoutMs: Cardinal);
+    destructor Destroy; override;
+    procedure SetResult(Result: TJSONObject);
+    procedure SetError(Error: EAcpJsonRpcError);
+    function Wait(TimeoutMs: Cardinal = INFINITE): Boolean;
+    property Id: TAcpRpcId read FId;
+    property Method: string read FMethod;
+    property Result: TJSONObject read FResult;
+    property Error: EAcpJsonRpcError read FError;
+    property Completed: Boolean read FCompleted;
+    property CreatedAt: TDateTime read FCreatedAt;
+  end;
+
+  TAcpRequestHandler = reference to procedure(const Id: TAcpRpcId; const Params: TJSONObject; out Result: TJSONObject);
+  TAcpNotificationHandler = reference to procedure(const Params: TJSONObject);
+
+  TAcpJsonRpcPeer = class
+  private
+    FTransport: IAcpTransport;
+    FLogger: IAcpLogger;
+    FNextId: Int64;
+    FPendingLock: TCriticalSection;
+    FPendingRequests: TDictionary<string, TAcpPendingRequest>;
+    FHandlerLock: TCriticalSection;
+    FRequestHandlers: TDictionary<string, TAcpRequestHandler>;
+    FNotificationHandlers: TDictionary<string, TAcpNotificationHandler>;
+    FReaderThread: TThread;
+    FWriterQueue: TThreadedQueue<string>;
+    FWriterThread: TThread;
+    FStopping: Boolean;
+    FLastActivityTick: Int64;
+    FOnRawMessage: TAcpRawMessageEvent;
+    FOnDisconnected: TThreadProcedure;
+    function GenerateId: TAcpRpcId;
+    function IdKey(const Id: TAcpRpcId): string;
+    procedure DispatchMessage(const Msg: TJSONObject);
+    procedure DispatchResponse(const Id: TAcpRpcId; const Msg: TJSONObject);
+    procedure DispatchRequest(const Id: TAcpRpcId; const Method: string; const Params: TJSONObject);
+    procedure DispatchNotification(const Method: string; const Params: TJSONObject);
+    procedure SendJson(const Json: TJSONObject);
+    procedure DoWriterLoop;
+    procedure DoReaderLoop;
+    procedure HandleDisconnect;
+  public
+    constructor Create(Transport: IAcpTransport; Logger: IAcpLogger = nil);
+    destructor Destroy; override;
+    procedure Start;
+    procedure Stop;
+    function SendRequest(const Method: string; Params: TJSONObject; TimeoutMs: Cardinal = 30000; HardTimeoutMs: Cardinal = 0): TJSONObject;
+    procedure SendNotification(const Method: string; Params: TJSONObject);
+    procedure SendResponse(const Id: TAcpRpcId; Result: TJSONObject);
+    procedure SendErrorResponse(const Id: TAcpRpcId; Code: Integer; const Msg: string);
+    procedure RegisterRequestHandler(const Method: string; Handler: TAcpRequestHandler);
+    procedure RegisterNotificationHandler(const Method: string; Handler: TAcpNotificationHandler);
+    procedure UnregisterRequestHandler(const Method: string);
+    procedure UnregisterNotificationHandler(const Method: string);
+    procedure FailAllPending(const Reason: string);
+    property OnRawMessage: TAcpRawMessageEvent read FOnRawMessage write FOnRawMessage;
+    property OnDisconnected: TThreadProcedure read FOnDisconnected write FOnDisconnected;
+  end;
+
+implementation
+
+{ TAcpRpcId }
+
+class function TAcpRpcId.FromInt(Value: Int64): TAcpRpcId;
+begin
+  Result.FIsInteger := True;
+  Result.FIntValue := Value;
+  Result.FStrValue := '';
+end;
+
+class function TAcpRpcId.FromStr(const Value: string): TAcpRpcId;
+begin
+  Result.FIsInteger := False;
+  Result.FIntValue := 0;
+  Result.FStrValue := Value;
+end;
+
+function TAcpRpcId.IsInteger: Boolean;
+begin
+  Result := FIsInteger;
+end;
+
+function TAcpRpcId.AsInt: Int64;
+begin
+  Result := FIntValue;
+end;
+
+function TAcpRpcId.AsStr: string;
+begin
+  if FIsInteger then
+    Result := IntToStr(FIntValue)
+  else
+    Result := FStrValue;
+end;
+
+function TAcpRpcId.ToJsonValue: TJSONValue;
+begin
+  if FIsInteger then
+    Result := TJSONNumber.Create(FIntValue)
+  else
+    Result := TJSONString.Create(FStrValue);
+end;
+
+function TAcpRpcId.ToString: string;
+begin
+  Result := AsStr;
+end;
+
+function TAcpRpcId.Equals(const Other: TAcpRpcId): Boolean;
+begin
+  if FIsInteger and Other.FIsInteger then
+    Result := FIntValue = Other.FIntValue
+  else if (not FIsInteger) and (not Other.FIsInteger) then
+    Result := FStrValue = Other.FStrValue
+  else
+    Result := AsStr = Other.AsStr;
+end;
+
+{ TAcpPendingRequest }
+
+constructor TAcpPendingRequest.Create(const Id: TAcpRpcId; const Method: string; TimeoutMs: Cardinal);
+begin
+  inherited Create;
+  FId := Id;
+  FMethod := Method;
+  FTimeoutMs := TimeoutMs;
+  FEvent := TEvent.Create(nil, True, False, '');
+  FResult := nil;
+  FError := nil;
+  FCompleted := False;
+  FCreatedAt := Now;
+end;
+
+destructor TAcpPendingRequest.Destroy;
+begin
+  FResult.Free;
+  FError.Free;
+  FEvent.Free;
+  inherited;
+end;
+
+procedure TAcpPendingRequest.SetResult(Result: TJSONObject);
+begin
+  { Takes ownership of Result }
+  FResult := Result;
+  FCompleted := True;
+  FEvent.SetEvent;
+end;
+
+procedure TAcpPendingRequest.SetError(Error: EAcpJsonRpcError);
+begin
+  { Takes ownership of Error }
+  FError := Error;
+  FCompleted := True;
+  FEvent.SetEvent;
+end;
+
+function TAcpPendingRequest.Wait(TimeoutMs: Cardinal): Boolean;
+begin
+  Result := FEvent.WaitFor(TimeoutMs) = wrSignaled;
+end;
+
+{ TAcpJsonRpcPeer }
+
+constructor TAcpJsonRpcPeer.Create(Transport: IAcpTransport; Logger: IAcpLogger);
+begin
+  inherited Create;
+  FTransport := Transport;
+  FLogger := Logger;
+  FNextId := 0;
+  FPendingLock := TCriticalSection.Create;
+  FPendingRequests := TDictionary<string, TAcpPendingRequest>.Create;
+  FHandlerLock := TCriticalSection.Create;
+  FRequestHandlers := TDictionary<string, TAcpRequestHandler>.Create;
+  FNotificationHandlers := TDictionary<string, TAcpNotificationHandler>.Create;
+    FWriterQueue := TThreadedQueue<string>.Create(1024, 1, INFINITE);
+    FStopping := True;
+  FLastActivityTick := Int64(GetTickCount64);
+end;
+
+destructor TAcpJsonRpcPeer.Destroy;
+begin
+  Stop;
+  FWriterQueue.Free;
+  FRequestHandlers.Free;
+  FNotificationHandlers.Free;
+  FHandlerLock.Free;
+  FailAllPending('Peer destroyed');
+  FPendingRequests.Free;
+  FPendingLock.Free;
+  inherited;
+end;
+
+function TAcpJsonRpcPeer.GenerateId: TAcpRpcId;
+begin
+  Result := TAcpRpcId.FromInt(TInterlocked.Increment(FNextId));
+end;
+
+function TAcpJsonRpcPeer.IdKey(const Id: TAcpRpcId): string;
+begin
+  if Id.IsInteger then
+    Result := 'i:' + IntToStr(Id.AsInt)
+  else
+    Result := 's:' + Id.AsStr;
+end;
+
+procedure TAcpJsonRpcPeer.Start;
+begin
+  FStopping := False;
+
+  { Start writer thread }
+  FWriterThread := TThread.CreateAnonymousThread(
+    procedure
+    begin
+      DoWriterLoop;
+    end);
+  FWriterThread.FreeOnTerminate := False;
+  FWriterThread.Start;
+
+  { Start reader thread }
+  FReaderThread := TThread.CreateAnonymousThread(
+    procedure
+    begin
+      DoReaderLoop;
+    end);
+  FReaderThread.FreeOnTerminate := False;
+  FReaderThread.Start;
+
+  if Assigned(FLogger) then
+    FLogger.Log(llInfo, 'JSON-RPC peer started');
+end;
+
+procedure TAcpJsonRpcPeer.Stop;
+const
+  { Bounded thread-join timeout. Under normal conditions the reader/writer
+    threads exit within milliseconds of transport close (the reader's ReadLine
+    returns False when the transport enters atsError; the writer's PopItem
+    returns wrAbandoned after DoShutDown). This 10-second cap is pure
+    defense-in-depth so a UI caller waiting synchronously on Stop can never
+    hang indefinitely on a stuck thread. If the timeout fires the thread is
+    orphaned (FreeOnTerminate := True) rather than blocking on Free, which
+    would call WaitFor again internally. }
+  THREAD_JOIN_TIMEOUT_MS = 10000;
+begin
+  if FStopping then Exit;
+  FStopping := True;
+
+  { Close transport to unblock reader }
+  if Assigned(FTransport) then
+    FTransport.Close;
+
+  { Signal writer queue }
+  FWriterQueue.DoShutDown;
+
+  { Wait for reader thread (bounded) — TThread.WaitFor has no timeout
+    overload in this RTL version, so use WaitForSingleObject on the thread
+    handle directly. }
+  if Assigned(FReaderThread) then
+  begin
+    if WaitForSingleObject(FReaderThread.Handle, THREAD_JOIN_TIMEOUT_MS) = WAIT_OBJECT_0 then
+      FreeAndNil(FReaderThread)
+    else
+    begin
+      if Assigned(FLogger) then
+        FLogger.Log(llWarn,
+          'Reader thread did not exit within ' +
+          IntToStr(THREAD_JOIN_TIMEOUT_MS) + 'ms, orphaning');
+      FReaderThread.FreeOnTerminate := True;
+      FReaderThread := nil;
+    end;
+  end;
+
+  { Wait for writer thread (bounded) }
+  if Assigned(FWriterThread) then
+  begin
+    if WaitForSingleObject(FWriterThread.Handle, THREAD_JOIN_TIMEOUT_MS) = WAIT_OBJECT_0 then
+      FreeAndNil(FWriterThread)
+    else
+    begin
+      if Assigned(FLogger) then
+        FLogger.Log(llWarn,
+          'Writer thread did not exit within ' +
+          IntToStr(THREAD_JOIN_TIMEOUT_MS) + 'ms, orphaning');
+      FWriterThread.FreeOnTerminate := True;
+      FWriterThread := nil;
+    end;
+  end;
+
+  FailAllPending('Peer stopped');
+
+  if Assigned(FLogger) then
+    FLogger.Log(llInfo, 'JSON-RPC peer stopped');
+end;
+
+procedure TAcpJsonRpcPeer.DoReaderLoop;
+var
+  Line: UTF8String;
+  Msg: TJSONObject;
+begin
+  while not FStopping do
+  begin
+
+    try
+      if not FTransport.ReadLine(Line, 5000) then
+      begin
+        if FTransport.GetState = atsError then
+        begin
+          HandleDisconnect;
+          Break;
+        end;
+        Continue;
+      end;
+    except
+      on E: Exception do
+      begin
+        if Assigned(FLogger) then
+          FLogger.Log(llError, 'Reader error: ' + E.Message);
+        HandleDisconnect;
+        Break;
+      end;
+    end;
+
+      if Length(Line) = 0 then Continue;
+
+    { Track last inbound activity: SendRequest enforces TimeoutMs as an
+      idle deadline measured from this stamp. }
+    TInterlocked.Exchange(FLastActivityTick, Int64(GetTickCount64));
+
+    { Raw message hook }
+    if Assigned(FOnRawMessage) then
+    begin
+      try
+        FOnRawMessage(mdAgentToClient, Now, string(Line));
+      except
+      end;
+    end;
+
+    { Parse JSON }
+    try
+      Msg := NewJson(string(Line));
+    except
+      on E: Exception do
+      begin
+        if Assigned(FLogger) then
+          FLogger.Log(llError, 'JSON parse error: ' + E.Message + ' line: ' + Copy(string(Line), 1, 200));
+        Continue;
+      end;
+    end;
+
+    try
+      DispatchMessage(Msg);
+    except
+      on E: Exception do
+      begin
+        if Assigned(FLogger) then
+          FLogger.Log(llError, 'Dispatch error: ' + E.Message);
+      end;
+    end;
+
+    Msg.Free;
+  end;
+end;
+
+procedure TAcpJsonRpcPeer.DoWriterLoop;
+var
+  Line: string;
+begin
+  while not FStopping do
+  begin
+    case FWriterQueue.PopItem(Line) of
+      wrSignaled:
+        begin
+          try
+            FTransport.SendLine(UTF8String(Line));
+          except
+            on E: Exception do
+            begin
+              if Assigned(FLogger) then
+                FLogger.Log(llError, 'Writer error: ' + E.Message);
+            end;
+          end;
+        end;
+      wrTimeout: Continue;
+      wrAbandoned, wrError: Break;
+    end;
+  end;
+end;
+
+procedure TAcpJsonRpcPeer.DispatchMessage(const Msg: TJSONObject);
+var
+  IdVal: TJSONValue;
+  RpcId: TAcpRpcId;
+  Method: string;
+  HasId: Boolean;
+  HasMethod: Boolean;
+  HasResult: Boolean;
+  HasError: Boolean;
+  ResultObj: TJSONObject;
+  ErrorObj: TJSONObject;
+  Params: TJSONObject;
+  ErrorCode: Integer;
+  ErrorMsg: string;
+  ErrorData: TJSONValue;
+  JErr: EAcpJsonRpcError;
+begin
+  { Determine message type }
+  HasId := False;
+  HasMethod := False;
+  HasResult := False;
+  HasError := False;
+
+  IdVal := Msg.FindValue('id');
+  HasId := Assigned(IdVal) and not (IdVal is TJSONNull);
+
+  if TryGetString(Msg, 'method', Method) then
+    HasMethod := True;
+
+  if Assigned(Msg.FindValue('result')) then
+    HasResult := True;
+
+  if Assigned(Msg.FindValue('error')) then
+    HasError := True;
+
+  { Parse ID }
+  if HasId then
+  begin
+    if IdVal is TJSONNumber then
+      RpcId := TAcpRpcId.FromInt((IdVal as TJSONNumber).AsInt64)
+    else if IdVal is TJSONString then
+      RpcId := TAcpRpcId.FromStr((IdVal as TJSONString).Value)
+    else
+    begin
+      if Assigned(FLogger) then
+        FLogger.Log(llError, 'Invalid id type in message');
+      Exit;
+    end;
+  end;
+
+  { Dispatch based on type }
+  if HasId and HasMethod then
+  begin
+    { Request (Agent -> Client) }
+    if TryGetObject(Msg, 'params', Params) then
+      DispatchRequest(RpcId, Method, Params)
+    else
+      DispatchRequest(RpcId, Method, nil);
+  end
+  else if HasId and (HasResult or HasError) then
+  begin
+    { Response or Error Response }
+    DispatchResponse(RpcId, Msg);
+  end
+  else if HasMethod and (not HasId) then
+  begin
+    { Notification }
+    if TryGetObject(Msg, 'params', Params) then
+      DispatchNotification(Method, Params)
+    else
+      DispatchNotification(Method, nil);
+  end
+  else
+  begin
+    if Assigned(FLogger) then
+      FLogger.Log(llWarn, 'Unknown message type');
+  end;
+end;
+
+procedure TAcpJsonRpcPeer.DispatchResponse(const Id: TAcpRpcId; const Msg: TJSONObject);
+var
+  Key: string;
+  Pending: TAcpPendingRequest;
+  ResultObj: TJSONObject;
+  ErrorObj: TJSONObject;
+  ErrorCode: Integer;
+  ErrorMsg: string;
+  ErrorData: TJSONValue;
+  JErr: EAcpJsonRpcError;
+  CodeInt64: Int64;
+begin
+  Key := IdKey(Id);
+
+  FPendingLock.Enter;
+  try
+    if FPendingRequests.TryGetValue(Key, Pending) then
+      FPendingRequests.Remove(Key)
+    else
+    begin
+      if Assigned(FLogger) then
+        FLogger.Log(llWarn, 'Response for unknown id: ' + Id.AsStr);
+      Exit;
+    end;
+  finally
+    FPendingLock.Leave;
+  end;
+
+  { Check for error }
+  if TryGetObject(Msg, 'error', ErrorObj) then
+  begin
+    ErrorCode := 0;
+    ErrorMsg := '';
+    ErrorData := nil;
+    TryGetInt(ErrorObj, 'code', CodeInt64);
+    ErrorCode := Integer(CodeInt64);
+    TryGetString(ErrorObj, 'message', ErrorMsg);
+    var DataVal := ErrorObj.FindValue('data');
+    if Assigned(DataVal) then
+    begin
+      ErrorData := DataVal.Clone as TJSONValue;
+      JErr := EAcpJsonRpcError.Create(ErrorMsg, ErrorCode, ErrorData);
+    end
+    else
+      JErr := EAcpJsonRpcError.Create(ErrorMsg, ErrorCode, nil);
+
+    Pending.SetError(JErr);
+  end
+  else if TryGetObject(Msg, 'result', ResultObj) then
+  begin
+    { Parse the result as a new independent JSON object to avoid sharing internals }
+    var ResultStr := ResultObj.ToJSON;
+    Pending.SetResult(NewJson(ResultStr));
+  end
+  else
+  begin
+    { Empty result (null or absent) }
+    Pending.SetResult(TJSONObject.Create);
+  end;
+end;
+
+procedure TAcpJsonRpcPeer.DispatchRequest(const Id: TAcpRpcId; const Method: string; const Params: TJSONObject);
+var
+  Handler: TAcpRequestHandler;
+  Result: TJSONObject;
+begin
+  FHandlerLock.Enter;
+  try
+    if not FRequestHandlers.TryGetValue(Method, Handler) then
+    begin
+      { Method not found }
+      SendErrorResponse(Id, JSONRPC_METHOD_NOT_FOUND, 'Method not found: ' + Method);
+      Exit;
+    end;
+  finally
+    FHandlerLock.Leave;
+  end;
+
+  try
+    Result := nil;
+    Handler(Id, Params, Result);
+    if Assigned(Result) then
+      SendResponse(Id, Result)
+    else
+      SendResponse(Id, TJSONObject.Create);
+  except
+    on E: Exception do
+    begin
+      SendErrorResponse(Id, JSONRPC_INTERNAL_ERROR, E.Message);
+      if Assigned(FLogger) then
+        FLogger.Log(llError, 'Request handler error: ' + E.Message);
+    end;
+  end;
+end;
+
+procedure TAcpJsonRpcPeer.DispatchNotification(const Method: string; const Params: TJSONObject);
+var
+  Handler: TAcpNotificationHandler;
+begin
+  FHandlerLock.Enter;
+  try
+    if not FNotificationHandlers.TryGetValue(Method, Handler) then
+    begin
+      if Assigned(FLogger) then
+        FLogger.Log(llDebug, 'No handler for notification: ' + Method);
+      Exit;
+    end;
+  finally
+    FHandlerLock.Leave;
+  end;
+
+  try
+    Handler(Params);
+  except
+    on E: Exception do
+    begin
+      if Assigned(FLogger) then
+        FLogger.Log(llError, 'Notification handler error: ' + E.Message);
+    end;
+  end;
+end;
+
+procedure TAcpJsonRpcPeer.SendJson(const Json: TJSONObject);
+var
+  Line: string;
+begin
+  if FStopping then
+    raise EAcpDisconnectedError.Create('Peer is stopping');
+
+  Line := Json.ToJSON;
+
+  { Raw message hook }
+  if Assigned(FOnRawMessage) then
+  begin
+    try
+      FOnRawMessage(mdClientToAgent, Now, Line);
+    except
+    end;
+  end;
+
+  FWriterQueue.PushItem(Line);
+end;
+
+function TAcpJsonRpcPeer.SendRequest(const Method: string; Params: TJSONObject; TimeoutMs: Cardinal; HardTimeoutMs: Cardinal): TJSONObject;
+const
+  WaitSliceMs = 250;
+var
+  Id: TAcpRpcId;
+  Msg: TJSONObject;
+  Pending: TAcpPendingRequest;
+  Key: string;
+  SendTick, LastActivity, IdleMs: Int64;
+  SliceMs: Cardinal;
+begin
+  Result := nil;
+
+  Id := GenerateId;
+  Key := IdKey(Id);
+
+  { Create pending request }
+  Pending := TAcpPendingRequest.Create(Id, Method, TimeoutMs);
+
+  FPendingLock.Enter;
+  try
+    FPendingRequests.Add(Key, Pending);
+  finally
+    FPendingLock.Leave;
+  end;
+
+  { Build and send request }
+  Msg := TJSONObject.Create;
+  Msg.AddPair('jsonrpc', '2.0');
+  Msg.AddPair('id', Id.ToJsonValue);
+  Msg.AddPair('method', Method);
+  if Assigned(Params) then
+    Msg.AddPair('params', Params)
+  else
+    Msg.AddPair('params', TJSONObject.Create);
+
+  try
+    SendJson(Msg);
+  except
+    on E: Exception do
+    begin
+      Msg.Free;
+      FPendingLock.Enter;
+      try
+        FPendingRequests.Remove(Key);
+      finally
+        FPendingLock.Leave;
+      end;
+      Pending.Free;
+      raise;
+    end;
+  end;
+  Msg.Free;
+
+  { Wait for response. TimeoutMs is enforced as an IDLE deadline: it is
+    measured from the most recent inbound message from the agent (or from
+    the moment this request was sent if nothing has arrived since). A
+    request that is actively streaming events (session/prompt chunks,
+    tool calls, permission requests) therefore never times out mid-work,
+    while a silently hung agent still trips the timeout. }
+  SendTick := Int64(GetTickCount64);
+  while True do
+  begin
+    LastActivity := TInterlocked.CompareExchange(FLastActivityTick, 0, 0);
+    if LastActivity < SendTick then
+      LastActivity := SendTick;
+    IdleMs := Int64(GetTickCount64) - LastActivity;
+    if (TimeoutMs <> INFINITE) and (IdleMs >= TimeoutMs) then
+    begin
+      { Idle timeout }
+      FPendingLock.Enter;
+      try
+        FPendingRequests.Remove(Key);
+      finally
+        FPendingLock.Leave;
+      end;
+      Pending.Free;
+      raise EAcpTimeoutError.Create('Request timeout: ' + Method + ' (id=' + Id.AsStr + ')');
+    end;
+    { Hard timeout: fires regardless of idle activity. Measured from the
+      moment the request was sent, not from last inbound activity. This
+      prevents a hung agent that keeps emitting non-response lines (e.g.
+      stderr noise, progress messages) from resetting the idle timer
+      indefinitely. Only engaged when HardTimeoutMs > 0. }
+    if (HardTimeoutMs > 0) and (Int64(GetTickCount64) - SendTick >= Int64(HardTimeoutMs)) then
+    begin
+      FPendingLock.Enter;
+      try
+        FPendingRequests.Remove(Key);
+      finally
+        FPendingLock.Leave;
+      end;
+      Pending.Free;
+      raise EAcpTimeoutError.Create('Request hard timeout: ' + Method +
+        ' (id=' + Id.AsStr + ', elapsed=' +
+        IntToStr(Int64(GetTickCount64) - SendTick) + 'ms)');
+    end;
+    if TimeoutMs = INFINITE then
+      SliceMs := WaitSliceMs
+    else
+    begin
+      SliceMs := TimeoutMs - Cardinal(IdleMs);
+      if SliceMs > WaitSliceMs then SliceMs := WaitSliceMs;
+    end;
+    { When hard timeout is active, cap the slice to the remaining hard deadline
+      so we wake up in time to enforce it. }
+    if HardTimeoutMs > 0 then
+    begin
+      var HardRemaining: Cardinal;
+      var HardElapsed: Int64;
+      HardElapsed := Int64(GetTickCount64) - SendTick;
+      if HardElapsed >= Int64(HardTimeoutMs) then
+        SliceMs := 0
+      else
+      begin
+        HardRemaining := Cardinal(Int64(HardTimeoutMs) - HardElapsed);
+        if HardRemaining < SliceMs then
+          SliceMs := HardRemaining;
+        if SliceMs = 0 then
+          SliceMs := 1;
+      end;
+    end;
+    if Pending.Wait(SliceMs) then Break;
+  end;
+
+  { Check for error }
+  if Assigned(Pending.Error) then
+  begin
+    var Err := Pending.Error;
+    Pending.FError := nil; { Prevent double free }
+    Pending.Free;
+    raise Err;
+  end;
+
+  { Return result (transfer ownership) }
+  Result := Pending.Result;
+  Pending.FResult := nil;
+  Pending.Free;
+end;
+
+procedure TAcpJsonRpcPeer.SendNotification(const Method: string; Params: TJSONObject);
+var
+  Msg: TJSONObject;
+begin
+  Msg := TJSONObject.Create;
+  Msg.AddPair('jsonrpc', '2.0');
+  Msg.AddPair('method', Method);
+  if Assigned(Params) then
+    Msg.AddPair('params', Params)
+  else
+    Msg.AddPair('params', TJSONObject.Create);
+
+  try
+    SendJson(Msg);
+  finally
+    Msg.Free;
+  end;
+end;
+
+procedure TAcpJsonRpcPeer.SendResponse(const Id: TAcpRpcId; Result: TJSONObject);
+var
+  Msg: TJSONObject;
+begin
+  Msg := TJSONObject.Create;
+  Msg.AddPair('jsonrpc', '2.0');
+  Msg.AddPair('id', Id.ToJsonValue);
+  if Assigned(Result) then
+    Msg.AddPair('result', Result)
+  else
+    Msg.AddPair('result', TJSONNull.Create);
+  try
+    SendJson(Msg);
+  finally
+    Msg.Free;
+  end;
+end;
+
+procedure TAcpJsonRpcPeer.SendErrorResponse(const Id: TAcpRpcId; Code: Integer; const Msg: string);
+var
+  JsonMsg: TJSONObject;
+  ErrObj: TJSONObject;
+begin
+  JsonMsg := TJSONObject.Create;
+  JsonMsg.AddPair('jsonrpc', '2.0');
+  JsonMsg.AddPair('id', Id.ToJsonValue);
+  ErrObj := TJSONObject.Create;
+  ErrObj.AddPair('code', TJSONNumber.Create(Code));
+  ErrObj.AddPair('message', Msg);
+  JsonMsg.AddPair('error', ErrObj);
+  try
+    SendJson(JsonMsg);
+  finally
+    JsonMsg.Free;
+  end;
+end;
+
+procedure TAcpJsonRpcPeer.RegisterRequestHandler(const Method: string; Handler: TAcpRequestHandler);
+begin
+  FHandlerLock.Enter;
+  try
+    FRequestHandlers.AddOrSetValue(Method, Handler);
+  finally
+    FHandlerLock.Leave;
+  end;
+end;
+
+procedure TAcpJsonRpcPeer.RegisterNotificationHandler(const Method: string; Handler: TAcpNotificationHandler);
+begin
+  FHandlerLock.Enter;
+  try
+    FNotificationHandlers.AddOrSetValue(Method, Handler);
+  finally
+    FHandlerLock.Leave;
+  end;
+end;
+
+procedure TAcpJsonRpcPeer.UnregisterRequestHandler(const Method: string);
+begin
+  FHandlerLock.Enter;
+  try
+    FRequestHandlers.Remove(Method);
+  finally
+    FHandlerLock.Leave;
+  end;
+end;
+
+procedure TAcpJsonRpcPeer.UnregisterNotificationHandler(const Method: string);
+begin
+  FHandlerLock.Enter;
+  try
+    FNotificationHandlers.Remove(Method);
+  finally
+    FHandlerLock.Leave;
+  end;
+end;
+
+procedure TAcpJsonRpcPeer.FailAllPending(const Reason: string);
+var
+  Pair: TPair<string, TAcpPendingRequest>;
+  JErr: EAcpJsonRpcError;
+  PendingList: TList<TAcpPendingRequest>;
+  i: Integer;
+begin
+  FPendingLock.Enter;
+  try
+    { Copy pending requests to a list, clear dictionary, then fail them outside the lock }
+    PendingList := TList<TAcpPendingRequest>.Create;
+    try
+      for Pair in FPendingRequests do
+        PendingList.Add(Pair.Value);
+      FPendingRequests.Clear;
+
+      for i := 0 to PendingList.Count - 1 do
+      begin
+        JErr := EAcpJsonRpcError.Create(Reason, -1, nil);
+        PendingList[i].SetError(JErr);
+      end;
+    finally
+      PendingList.Free;
+    end;
+  finally
+    FPendingLock.Leave;
+  end;
+end;
+
+procedure TAcpJsonRpcPeer.HandleDisconnect;
+begin
+  if Assigned(FLogger) then
+    FLogger.Log(llInfo, 'Agent disconnected');
+  FailAllPending('Agent disconnected');
+  if Assigned(FOnDisconnected) then
+  begin
+    try
+      FOnDisconnected;
+    except
+    end;
+  end;
+end;
+
+end.

@@ -1,0 +1,19 @@
+# build artifacts
+*.exe
+*.dcu
+*.res
+*.obj
+*.map
+*.pyc
+__pycache__/
+# run output / logs / benchmark workspaces
+logs/
+bench/
+.agents/
+*.log
+t12*.txt
+test_err.txt
+test_out.txt
+_ul
+t5_*.txt
+test_final.txt
