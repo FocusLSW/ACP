@@ -157,6 +157,9 @@ AcpDashboardGUI.exe         # Multi-tab VCL GUI (Session Monitor + Task Queue + 
 
 ## Notes
 
+- **One run per `TAcpAgent`**: `Start` after `Stop` on the same instance
+  raises `EAcpError`. Create a new `TAcpAgent` for each run; the sessions of
+  a run stay owned by its agent until the agent is freed.
 - **OneDrive sync path**: if this repo lives under a OneDrive folder, the
   compiler may occasionally emit `Fatal: F2039 Could not create output file`.
   This is OneDrive momentarily locking the output `.exe`, not a leftover

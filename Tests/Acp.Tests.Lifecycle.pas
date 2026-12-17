@@ -11,7 +11,10 @@ unit Acp.Tests.Lifecycle;
 
   Leaks themselves are reported by FastMM4 at shutdown in the
   ACP_FASTMM_FULLDEBUG build (see the Windows validation guide); in the
-  default build these tests assert the observable behaviour only. }
+  default build these tests assert the observable behaviour only.
+
+  Every agent uses the recording test logger (Acp.TestLogger); an exception
+  swallowed on an agent thread fails the test. }
 
 interface
 
@@ -21,7 +24,7 @@ uses
   System.SysUtils, System.Classes, System.SyncObjs, System.IOUtils,
   System.Generics.Collections, Acp.TestFramework, Acp.Types, Acp.Errors,
   Acp.Transport, Acp.Protocol, Acp.Session, Acp.ByteStreamTransport,
-  Acp.SessionTestHarness;
+  Acp.TestLogger, Acp.SessionTestHarness;
 
 procedure Test_Life01_StartAfterStopIsRefused;
 var
@@ -35,6 +38,7 @@ var
   AuditBefore: TObject;
   InitBefore: TObject;
   RaisedClass, RaisedMsg: string;
+  Log: ITestLogRecorder;
 begin
   Dir := TestTempDir;
   FactoryCalls := 0;
@@ -56,7 +60,8 @@ begin
         Result := T;
       end;
 
-    Agent := TAcpAgent.Create(Config, nil);
+    Log := NewTestLogRecorder;
+    Agent := TAcpAgent.Create(Config, Log);
     try
       Agent.Start;
       Session := Agent.NewSession(Dir);
@@ -95,6 +100,8 @@ begin
     finally
       Agent.Free;
     end;
+    { Agent.Free joined the agent's threads: every log line is in. }
+    Log.CheckNoUnexpectedErrors('agent error log');
   finally
     { Scripts reference their transports; free them first. }
     Scripts.Free;
@@ -134,6 +141,7 @@ begin
         'cycle ' + IntToStr(I) + ': Start after Stop is refused before touching the transport');
       CheckEquals(Ord(aasStopped), Ord(F.Agent.GetState),
         'cycle ' + IntToStr(I) + ': state after the refused Start');
+      F.Finish;
     finally
       F.Free;
     end;
