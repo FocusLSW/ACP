@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "name": "cancel_honored",
+  "description": "The client cancels a running turn; the default cancel handler answers the prompt with stopReason cancelled. The script's own late end_turn reply is suppressed. A second turn must work normally.",
+  "seed": 1,
+  "profile": "spec-v1",
+  "defaults": {
+    "initialize": "auto",
+    "session_new": "auto",
+    "session_prompt": "manual",
+    "unknown_request": "method_not_found",
+    "cancel": "honor"
+  },
+  "steps": [
+    {
+      "op": "expect",
+      "method": "session/prompt",
+      "timeout_ms": 15000,
+      "capture": {
+        "prompt_id": "$.id"
+      }
+    },
+    {
+      "op": "send",
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "${sid}",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "working..."
+            }
+          }
+        }
+      }
+    },
+    {
+      "op": "mark",
+      "label": "streaming"
+    },
+    {
+      "op": "expect",
+      "method": "session/cancel",
+      "timeout_ms": 15000,
+      "params_subset": {
+        "sessionId": "${sid}"
+      }
+    },
+    {
+      "op": "sleep_ms",
+      "ms": 100
+    },
+    {
+      "op": "reply",
+      "to": "${prompt_id}",
+      "result": {
+        "stopReason": "end_turn"
+      }
+    },
+    {
+      "op": "expect",
+      "method": "session/prompt",
+      "timeout_ms": 15000,
+      "capture": {
+        "p2": "$.id"
+      }
+    },
+    {
+      "op": "reply",
+      "to": "${p2}",
+      "result": {
+        "stopReason": "end_turn"
+      }
+    }
+  ]
+}

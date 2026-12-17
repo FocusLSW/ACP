@@ -1,0 +1,125 @@
+{
+  "version": 1,
+  "name": "normal_prompt",
+  "description": "One prompt turn with the common v1 update kinds, then end_turn.",
+  "seed": 1,
+  "profile": "spec-v1",
+  "defaults": {
+    "initialize": "auto",
+    "session_new": "auto",
+    "session_prompt": "manual",
+    "unknown_request": "method_not_found",
+    "cancel": "honor"
+  },
+  "steps": [
+    {
+      "op": "expect",
+      "method": "session/prompt",
+      "timeout_ms": 15000,
+      "capture": {
+        "prompt_id": "$.id"
+      }
+    },
+    {
+      "op": "send",
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "${sid}",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "Hello from FakeAgentV2"
+            },
+            "messageId": "msg_1"
+          }
+        }
+      }
+    },
+    {
+      "op": "send",
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "${sid}",
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_1",
+            "title": "Read README",
+            "kind": "read",
+            "status": "pending"
+          }
+        }
+      }
+    },
+    {
+      "op": "send",
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "${sid}",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call_1",
+            "status": "completed"
+          }
+        }
+      }
+    },
+    {
+      "op": "send",
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "${sid}",
+          "update": {
+            "sessionUpdate": "plan",
+            "entries": [
+              {
+                "content": "Read the code",
+                "priority": "high",
+                "status": "completed"
+              },
+              {
+                "content": "Answer",
+                "priority": "medium",
+                "status": "in_progress"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "op": "send",
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "${sid}",
+          "update": {
+            "sessionUpdate": "usage_update",
+            "used": 1200,
+            "size": 200000
+          }
+        }
+      }
+    },
+    {
+      "op": "reply",
+      "to": "${prompt_id}",
+      "result": {
+        "stopReason": "end_turn"
+      }
+    },
+    {
+      "op": "mark",
+      "label": "turn_done"
+    }
+  ]
+}

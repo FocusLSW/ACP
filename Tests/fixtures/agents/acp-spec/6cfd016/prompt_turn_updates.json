@@ -1,0 +1,129 @@
+{
+  "source": {
+    "agent": "acp-spec",
+    "version": "6cfd016",
+    "origin": "agentclientprotocol/agent-client-protocol @6cfd016 docs/protocol/v1/prompt-turn.mdx (examples in sections 3-5: plan, agent_message_chunk, tool_call, tool_call_update x2, usage_update)",
+    "captured_from_live_traffic": false,
+    "reviewed_on": "2026-12-14",
+    "confidence": "high",
+    "confidence_note": "copied from the specification examples; sessionId replaced"
+  },
+  "messages": [
+    {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "${sid}",
+        "update": {
+          "sessionUpdate": "plan",
+          "entries": [
+            {
+              "content": "Check for syntax errors",
+              "priority": "high",
+              "status": "pending"
+            },
+            {
+              "content": "Identify potential type issues",
+              "priority": "medium",
+              "status": "pending"
+            },
+            {
+              "content": "Suggest improvements",
+              "priority": "low",
+              "status": "pending"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "${sid}",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "messageId": "msg_agent_c42b9",
+          "content": {
+            "type": "text",
+            "text": "I'll analyze your code for potential issues. Let me examine it..."
+          }
+        }
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "${sid}",
+        "update": {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "call_001",
+          "title": "Analyzing Python code",
+          "kind": "other",
+          "status": "pending"
+        }
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "${sid}",
+        "update": {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "call_001",
+          "status": "in_progress"
+        }
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "${sid}",
+        "update": {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "call_001",
+          "status": "completed",
+          "content": [
+            {
+              "type": "content",
+              "content": {
+                "type": "text",
+                "text": "Analysis complete:\n- No syntax errors found"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "${sid}",
+        "update": {
+          "sessionUpdate": "usage_update",
+          "used": 53000,
+          "size": 200000,
+          "cost": {
+            "amount": 0.045,
+            "currency": "USD"
+          }
+        }
+      }
+    }
+  ],
+  "expect": {
+    "event_kinds": [
+      "plan",
+      "agent_message_chunk",
+      "tool_call",
+      "tool_call_update",
+      "tool_call_update",
+      "usage_update"
+    ],
+    "assert": "event_kinds"
+  }
+}

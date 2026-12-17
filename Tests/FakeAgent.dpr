@@ -4,18 +4,45 @@ program FakeAgent;
 {
   FakeAgent - A minimal ACP server for deterministic testing.
   Reads ND-JSON from stdin, writes ND-JSON to stdout.
+
+  Options:
+    --mode=<normal|permission|permission_file|permission_file_out|
+            malformed|crash|no-response>
+    --delay=<ms>               sleep before handling each request
+    --response-timeout=<ms>    how long to wait for the client's answer to an
+                               agent->client request (default 10000)
+
+  Session updates carry the sessionId returned by session/new (BUG-09).
+  usage_update carries the v1 fields used/size (BUG-34). After an
+  agent->client request the agent waits for the response with the same id
+  before it continues the turn; messages that arrive meanwhile are handled
+  afterwards, in order.
+
+  For scripted scenarios use FakeAgentV2.exe instead.
 }
 
 uses
   System.SysUtils, System.Classes, System.JSON, System.SyncObjs,
+  System.Generics.Collections,
   Winapi.Windows,
   Acp.JsonUtils;
+
+const
+  EOF_MARKER = #0'EOF';
+  DEFAULT_USAGE_USED = 110;
+  DEFAULT_USAGE_SIZE = 200000;
 
 var
   GMode: string = 'normal';
   GDelay: Integer = 0;
+  GResponseTimeoutMs: Cardinal = 10000;
   GStop: Boolean = False;
+  GEof: Boolean = False;
   PermId: Int64 = 1000;
+  GLines: TThreadedQueue<string>;
+  GDeferred: TQueue<string>;
+  GIssuedSessions: TStringList;
+  GLastSessionId: string = '';
 
 function ReadLine(out Line: string): Boolean;
 var
@@ -52,6 +79,88 @@ begin
   WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), Bytes[0], Length(Bytes), Written, nil);
 end;
 
+procedure StartStdinReader;
+begin
+  TThread.CreateAnonymousThread(
+    procedure
+    var
+      L: string;
+    begin
+      while ReadLine(L) do
+        GLines.PushItem(L);
+      GLines.PushItem(EOF_MARKER);
+    end).Start;
+end;
+
+{ Returns True with the next stdin line, or False on timeout or end of input
+  (GEof tells which). }
+function PopLine(out Line: string; TimeoutMs: Cardinal): Boolean;
+var
+  Deadline: UInt64;
+  Item: string;
+begin
+  Result := False;
+  Line := '';
+  if GEof then
+    Exit;
+  Deadline := GetTickCount64 + TimeoutMs;
+  repeat
+    if GLines.PopItem(Item) = wrSignaled then
+    begin
+      if Item = EOF_MARKER then
+      begin
+        GEof := True;
+        Exit(False);
+      end;
+      Line := Item;
+      Exit(True);
+    end;
+  until GetTickCount64 >= Deadline;
+end;
+
+{ Waits for the client's response to the agent->client request ReqId.
+  Other lines that arrive meanwhile are kept in GDeferred. }
+function WaitForResponse(ReqId: Int64): Boolean;
+var
+  Deadline, Now64: UInt64;
+  Line: string;
+  Msg: TJSONObject;
+  IdVal: TJSONValue;
+  Method: string;
+  IsMatch: Boolean;
+begin
+  Result := False;
+  Deadline := GetTickCount64 + GResponseTimeoutMs;
+  while True do
+  begin
+    Now64 := GetTickCount64;
+    if Now64 >= Deadline then
+      Break;
+    if not PopLine(Line, Cardinal(Deadline - Now64)) then
+    begin
+      if GEof then
+        Exit(False);
+      Continue;
+    end;
+    IsMatch := False;
+    Msg := ParseJsonLenient(Line);
+    if Assigned(Msg) then
+    try
+      IdVal := Msg.GetValue('id');
+      IsMatch := (not TryGetString(Msg, 'method', Method)) and
+        Assigned(IdVal) and (IdVal is TJSONNumber) and
+        ((IdVal as TJSONNumber).AsInt64 = ReqId);
+    finally
+      Msg.Free;
+    end;
+    if IsMatch then
+      Exit(True);
+    GDeferred.Enqueue(Line);
+  end;
+  WriteLn(ErrOutput, 'FakeAgent: no response to request ' + IntToStr(ReqId) +
+    ' within ' + IntToStr(GResponseTimeoutMs) + ' ms; continuing');
+end;
+
 function BuildInitializeResponse(const Id: Int64): string;
 var
   Resp, R, Caps, PromptCaps, SessionCaps, AgentInfo: TJSONObject;
@@ -86,7 +195,7 @@ begin
   end;
 end;
 
-function BuildSessionNewResponse(const Id: Int64): string;
+function BuildSessionNewResponse(const Id: Int64; const SessionId: string): string;
 var
   Resp, R: TJSONObject;
 begin
@@ -95,7 +204,7 @@ begin
     Resp.AddPair('jsonrpc', '2.0');
     Resp.AddPair('id', TJSONNumber.Create(Id));
     R := TJSONObject.Create;
-    R.AddPair('sessionId', 'sess_fake_' + IntToStr(Id));
+    R.AddPair('sessionId', SessionId);
     Resp.AddPair('result', R);
     Exit(Resp.ToJSON);
   finally
@@ -151,6 +260,47 @@ begin
   finally
     Msg.Free;
   end;
+end;
+
+{ ACP v1 usage_update: "used" and "size" are required (BUG-34). }
+function BuildUsageUpdate(const SessionId: string; Used, Size: Int64): string;
+var
+  Msg, Params, Update: TJSONObject;
+begin
+  Msg := TJSONObject.Create;
+  try
+    Msg.AddPair('jsonrpc', '2.0');
+    Msg.AddPair('method', 'session/update');
+    Params := TJSONObject.Create;
+    Params.AddPair('sessionId', SessionId);
+    Update := TJSONObject.Create;
+    Update.AddPair('sessionUpdate', 'usage_update');
+    Update.AddPair('used', TJSONNumber.Create(Used));
+    Update.AddPair('size', TJSONNumber.Create(Size));
+    Params.AddPair('update', Update);
+    Msg.AddPair('params', Params);
+    Exit(Msg.ToJSON);
+  finally
+    Msg.Free;
+  end;
+end;
+
+{ The id of the session a prompt belongs to: the prompt's own sessionId when
+  this agent issued it, otherwise the most recently issued one (BUG-09). }
+function SessionIdForPrompt(const Msg: TJSONObject; PromptId: Int64): string;
+var
+  Params: TJSONObject;
+  Requested: string;
+begin
+  Requested := '';
+  if TryGetObject(Msg, 'params', Params) then
+    TryGetString(Params, 'sessionId', Requested);
+  if (Requested <> '') and (GIssuedSessions.IndexOf(Requested) >= 0) then
+    Exit(Requested);
+  if GLastSessionId <> '' then
+    Exit(GLastSessionId);
+  { prompt without any session/new: keep the old behaviour }
+  Result := 'sess_fake_' + IntToStr(PromptId);
 end;
 
 function BuildPermissionRequest(const Id: Int64; const SessionId: string): string;
@@ -270,18 +420,24 @@ begin
     else if Method = 'session/new' then
     begin
       if GMode <> 'no-response' then
-        SendLine(BuildSessionNewResponse(Id));
+      begin
+        SessionId := 'sess_fake_' + IntToStr(Id);
+        GIssuedSessions.Add(SessionId);
+        GLastSessionId := SessionId;
+        SendLine(BuildSessionNewResponse(Id, SessionId));
+      end;
     end
     else if Method = 'session/prompt' then
     begin
-      SessionId := 'sess_fake_' + IntToStr(Id);
+      SessionId := SessionIdForPrompt(Msg, Id);
 
       if GMode = 'permission' then
       begin
         PermId := PermId + 1;
         SendLine(BuildPermissionRequest(PermId, SessionId));
+        WaitForResponse(PermId);
         SendLine(BuildSessionUpdate(SessionId, 'agent_message_chunk', 'Hello from FakeAgent'));
-        SendLine(BuildSessionUpdate(SessionId, 'usage_update'));
+        SendLine(BuildUsageUpdate(SessionId, DEFAULT_USAGE_USED, DEFAULT_USAGE_SIZE));
         SendLine(BuildPromptResponse(Id, 'end_turn'));
       end
       else if GMode = 'permission_file' then
@@ -289,8 +445,9 @@ begin
         PermId := PermId + 1;
         { Path inside the session cwd (which is the workspace root in tests) }
         SendLine(BuildFileEditPermissionRequest(PermId, SessionId, 'src/main.pas'));
+        WaitForResponse(PermId);
         SendLine(BuildSessionUpdate(SessionId, 'agent_message_chunk', 'Edited file'));
-        SendLine(BuildSessionUpdate(SessionId, 'usage_update'));
+        SendLine(BuildUsageUpdate(SessionId, DEFAULT_USAGE_USED, DEFAULT_USAGE_SIZE));
         SendLine(BuildPromptResponse(Id, 'end_turn'));
       end
       else if GMode = 'permission_file_out' then
@@ -298,8 +455,9 @@ begin
         PermId := PermId + 1;
         { Path that resolves outside the workspace }
         SendLine(BuildFileEditPermissionRequest(PermId, SessionId, '..\..\..\Windows\System32\config.sys'));
+        WaitForResponse(PermId);
         SendLine(BuildSessionUpdate(SessionId, 'agent_message_chunk', 'Attempted edit'));
-        SendLine(BuildSessionUpdate(SessionId, 'usage_update'));
+        SendLine(BuildUsageUpdate(SessionId, DEFAULT_USAGE_USED, DEFAULT_USAGE_SIZE));
         SendLine(BuildPromptResponse(Id, 'end_turn'));
       end
       else if GMode = 'crash' then
@@ -307,7 +465,7 @@ begin
       else if GMode <> 'no-response' then
       begin
         SendLine(BuildSessionUpdate(SessionId, 'agent_message_chunk', 'ACP connection OK'));
-        SendLine(BuildSessionUpdate(SessionId, 'usage_update'));
+        SendLine(BuildUsageUpdate(SessionId, DEFAULT_USAGE_USED, DEFAULT_USAGE_SIZE));
         SendLine(BuildPromptResponse(Id, 'end_turn'));
       end;
     end;
@@ -318,23 +476,38 @@ end;
 
 var
   i: Integer;
+  Arg: string;
   Line: string;
 
 begin
   try
     for i := 1 to ParamCount do
     begin
-      var arg := ParamStr(i);
-      if arg.StartsWith('--mode=') then
-        GMode := arg.Substring(7)
-      else if arg.StartsWith('--delay=') then
-        GMode := 'no-response';
+      Arg := ParamStr(i);
+      if Arg.StartsWith('--mode=') then
+        GMode := Arg.Substring(7)
+      else if Arg.StartsWith('--delay=') then
+        GDelay := StrToIntDef(Arg.Substring(8), 0)
+      else if Arg.StartsWith('--response-timeout=') then
+        GResponseTimeoutMs := Cardinal(StrToIntDef(Arg.Substring(19), 10000));
     end;
+    if GDelay < 0 then
+      GDelay := 0;
+
+    GLines := TThreadedQueue<string>.Create(4096, INFINITE, 100);
+    GDeferred := TQueue<string>.Create;
+    GIssuedSessions := TStringList.Create;
+    GIssuedSessions.CaseSensitive := True;
+    StartStdinReader;
 
     while not GStop do
     begin
-      if not ReadLine(Line) then
-        Break;
+      if GDeferred.Count > 0 then
+        Line := GDeferred.Dequeue
+      else if GEof then
+        Break
+      else if not PopLine(Line, 1000) then
+        Continue;
       if Trim(Line) = '' then Continue;
       ProcessMessage(Line);
     end;
@@ -345,4 +518,7 @@ begin
       ExitCode := 1;
     end;
   end;
+  { The stdin reader thread may still be blocked in ReadFile. The queues are
+    left to the OS on purpose. }
+  ExitProcess(Cardinal(ExitCode));
 end.

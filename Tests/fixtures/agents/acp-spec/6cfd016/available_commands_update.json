@@ -1,0 +1,42 @@
+{
+  "source": {
+    "agent": "acp-spec",
+    "version": "6cfd016",
+    "origin": "agentclientprotocol/agent-client-protocol @6cfd016 docs/protocol/v1/slash-commands.mdx (first example)",
+    "captured_from_live_traffic": false,
+    "reviewed_on": "2026-12-14",
+    "confidence": "high",
+    "confidence_note": "copied from the specification example"
+  },
+  "messages": [
+    {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "${sid}",
+        "update": {
+          "sessionUpdate": "available_commands_update",
+          "availableCommands": [
+            {
+              "name": "web",
+              "description": "Search the web for information",
+              "input": {
+                "hint": "query to search for"
+              }
+            },
+            {
+              "name": "test",
+              "description": "Run tests for the current project"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "expect": {
+    "event_kinds": [
+      "available_commands_update"
+    ],
+    "assert": "event_kinds"
+  }
+}

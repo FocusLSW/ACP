@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "name": "crash_mid_stream_av",
+  "description": "Two updates, then the agent dies (access_violation) while the prompt is outstanding.",
+  "seed": 1,
+  "profile": "spec-v1",
+  "defaults": {
+    "initialize": "auto",
+    "session_new": "auto",
+    "session_prompt": "manual",
+    "unknown_request": "method_not_found",
+    "cancel": "honor"
+  },
+  "steps": [
+    {
+      "op": "expect",
+      "method": "session/prompt",
+      "timeout_ms": 15000,
+      "capture": {
+        "prompt_id": "$.id"
+      }
+    },
+    {
+      "op": "send",
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "${sid}",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "part 1"
+            }
+          }
+        }
+      }
+    },
+    {
+      "op": "send",
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "${sid}",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "part 2"
+            }
+          }
+        }
+      }
+    },
+    {
+      "op": "mark",
+      "label": "before_crash"
+    },
+    {
+      "op": "sleep_ms",
+      "ms": 200
+    },
+    {
+      "op": "crash",
+      "how": "access_violation"
+    }
+  ]
+}
