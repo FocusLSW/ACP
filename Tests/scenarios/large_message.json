@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "name": "large_message",
+  "description": "A 2 MiB ASCII agent_message_chunk written in 64 KiB pieces, then a 100000-character CJK chunk (about 300 KB of UTF-8).",
+  "seed": 1,
+  "profile": "spec-v1",
+  "defaults": {
+    "initialize": "auto",
+    "session_new": "auto",
+    "session_prompt": "manual",
+    "unknown_request": "method_not_found",
+    "cancel": "honor"
+  },
+  "steps": [
+    {
+      "op": "expect",
+      "method": "session/prompt",
+      "timeout_ms": 15000,
+      "capture": {
+        "prompt_id": "$.id"
+      }
+    },
+    {
+      "op": "write_plan",
+      "chunk_size": 65536,
+      "messages": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "${sid}",
+            "update": {
+              "sessionUpdate": "agent_message_chunk",
+              "content": {
+                "type": "text",
+                "text": "${fill:2097152:a}"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "op": "send",
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "${sid}",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "${fill:100000:你}"
+            }
+          }
+        }
+      }
+    },
+    {
+      "op": "reply",
+      "to": "${prompt_id}",
+      "result": {
+        "stopReason": "end_turn"
+      }
+    }
+  ]
+}

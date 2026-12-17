@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "name": "early_update_after_session_new",
+  "description": "session/new answered by the script; an available_commands_update is written in the same buffer right after the response (shape seen in OpenCode main tests).",
+  "seed": 1,
+  "profile": "spec-v1",
+  "defaults": {
+    "initialize": "auto",
+    "session_new": "manual",
+    "session_prompt": "manual",
+    "unknown_request": "method_not_found",
+    "cancel": "honor"
+  },
+  "steps": [
+    {
+      "op": "expect",
+      "method": "session/new",
+      "timeout_ms": 15000,
+      "capture": {
+        "new_id": "$.id"
+      }
+    },
+    {
+      "op": "write_plan",
+      "join": "sticky",
+      "messages": [
+        {
+          "jsonrpc": "2.0",
+          "id": "${new_id}",
+          "result": {
+            "sessionId": "${sid}"
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "${sid}",
+            "update": {
+              "sessionUpdate": "available_commands_update",
+              "availableCommands": [
+                {
+                  "name": "review",
+                  "description": "Review changes"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "op": "expect",
+      "method": "session/prompt",
+      "timeout_ms": 15000,
+      "capture": {
+        "prompt_id": "$.id"
+      }
+    },
+    {
+      "op": "send",
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "${sid}",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "first turn"
+            }
+          }
+        }
+      }
+    },
+    {
+      "op": "reply",
+      "to": "${prompt_id}",
+      "result": {
+        "stopReason": "end_turn"
+      }
+    }
+  ]
+}

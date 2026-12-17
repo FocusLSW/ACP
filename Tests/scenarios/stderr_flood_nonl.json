@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "name": "stderr_flood_nonl",
+  "description": "1 MiB of stderr without any newline before the prompt result.",
+  "seed": 1,
+  "profile": "spec-v1",
+  "defaults": {
+    "initialize": "auto",
+    "session_new": "auto",
+    "session_prompt": "manual",
+    "unknown_request": "method_not_found",
+    "cancel": "honor"
+  },
+  "steps": [
+    {
+      "op": "expect",
+      "method": "session/prompt",
+      "timeout_ms": 15000,
+      "capture": {
+        "prompt_id": "$.id"
+      }
+    },
+    {
+      "op": "stderr",
+      "text": "stderr flood line 0123456789 abcdefghijklmnopqrstuvwxyz",
+      "newline": false,
+      "total_bytes": 1048576
+    },
+    {
+      "op": "send",
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "${sid}",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "after flood"
+            }
+          }
+        }
+      }
+    },
+    {
+      "op": "reply",
+      "to": "${prompt_id}",
+      "result": {
+        "stopReason": "end_turn"
+      }
+    }
+  ]
+}

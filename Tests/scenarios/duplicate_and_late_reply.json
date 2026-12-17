@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "name": "duplicate_and_late_reply",
+  "description": "Turn 1 is answered three times (two duplicates). Turn 2 is answered 1500 ms late, after the client gave up. Turn 3 must still get its own answer (max_tokens).",
+  "seed": 1,
+  "profile": "spec-v1",
+  "defaults": {
+    "initialize": "auto",
+    "session_new": "auto",
+    "session_prompt": "manual",
+    "unknown_request": "method_not_found",
+    "cancel": "honor"
+  },
+  "steps": [
+    {
+      "op": "expect",
+      "method": "session/prompt",
+      "timeout_ms": 15000,
+      "capture": {
+        "p1": "$.id"
+      }
+    },
+    {
+      "op": "reply",
+      "to": "${p1}",
+      "result": {
+        "stopReason": "end_turn"
+      }
+    },
+    {
+      "op": "duplicate_reply",
+      "to": "${p1}",
+      "times": 2,
+      "delay_ms": 50
+    },
+    {
+      "op": "mark",
+      "label": "duplicates_sent"
+    },
+    {
+      "op": "expect",
+      "method": "session/prompt",
+      "timeout_ms": 15000,
+      "capture": {
+        "p2": "$.id"
+      }
+    },
+    {
+      "op": "sleep_ms",
+      "ms": 1500
+    },
+    {
+      "op": "reply",
+      "to": "${p2}",
+      "result": {
+        "stopReason": "end_turn"
+      }
+    },
+    {
+      "op": "mark",
+      "label": "late_reply_sent"
+    },
+    {
+      "op": "expect",
+      "method": "session/prompt",
+      "timeout_ms": 15000,
+      "capture": {
+        "p3": "$.id"
+      }
+    },
+    {
+      "op": "reply",
+      "to": "${p3}",
+      "result": {
+        "stopReason": "max_tokens"
+      }
+    }
+  ]
+}

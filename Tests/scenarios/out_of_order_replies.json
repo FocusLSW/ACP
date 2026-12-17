@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "name": "out_of_order_replies",
+  "description": "Holds two session/prompt requests and answers them in reverse order. results[i] belongs to the i-th request received.",
+  "seed": 1,
+  "profile": "spec-v1",
+  "defaults": {
+    "initialize": "auto",
+    "session_new": "auto",
+    "session_prompt": "manual",
+    "unknown_request": "method_not_found",
+    "cancel": "honor"
+  },
+  "steps": [
+    {
+      "op": "hold",
+      "method": "session/prompt",
+      "count": 2,
+      "as": "p",
+      "timeout_ms": 15000
+    },
+    {
+      "op": "mark",
+      "label": "both_held"
+    },
+    {
+      "op": "release",
+      "as": "p",
+      "order": "reverse",
+      "delay_ms": 50,
+      "results": [
+        {
+          "stopReason": "end_turn"
+        },
+        {
+          "stopReason": "max_tokens"
+        }
+      ]
+    }
+  ]
+}

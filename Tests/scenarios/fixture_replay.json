@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "name": "fixture_replay",
+  "description": "Sends every message of the golden fixture file given by --var FIXTURE=<path> (sessionId placeholders are ${sid}; paths use ${WS}), then ends the turn.",
+  "seed": 1,
+  "profile": "spec-v1",
+  "defaults": {
+    "initialize": "auto",
+    "session_new": "auto",
+    "session_prompt": "manual",
+    "unknown_request": "method_not_found",
+    "cancel": "honor"
+  },
+  "steps": [
+    {
+      "op": "expect",
+      "method": "session/prompt",
+      "timeout_ms": 15000,
+      "capture": {
+        "prompt_id": "$.id"
+      }
+    },
+    {
+      "op": "send_fixture",
+      "path": "${FIXTURE}"
+    },
+    {
+      "op": "reply",
+      "to": "${prompt_id}",
+      "result": {
+        "stopReason": "end_turn"
+      }
+    }
+  ]
+}
