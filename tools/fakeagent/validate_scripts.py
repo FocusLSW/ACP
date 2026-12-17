@@ -3,7 +3,10 @@
 FakeAgentV2 transcripts (Linux-side helper; NOT a Delphi test).
 
   python3 -I tools/fakeagent/validate_scripts.py [--schema=PATH | --schema PATH]
-          [--scenarios=DIR] [--fixtures=DIR] [--transcript=FILE.jsonl]...
+          [--scenarios=DIR] [--fixtures=AGENTS_DIR] [--transcript=FILE.jsonl]...
+
+--fixtures takes the folder that holds <agent>/<version>/<case>.json
+(default Tests/fixtures/agents).
 
 The ACP JSON schema is NOT part of this repository. Pass the path of a local
 copy with --schema, or set the ACP_SCHEMA_JSON environment variable. Where to
@@ -419,7 +422,7 @@ def walk_strings(v):
         yield v
 
 
-def check_fixture(val, rep, path, extra_vars):
+def check_fixture(val, rep, path, extra_vars, fx_dir):
     name = os.path.relpath(path, REPO)
     try:
         with open(path, encoding="utf-8") as f:
@@ -452,7 +455,7 @@ def check_fixture(val, rep, path, extra_vars):
                 % (name, exp["assert"], conf, allowed))
     else:
         rep.add("OK", "%s: confidence %s, assert %s" % (name, conf, exp["assert"]))
-    parts = os.path.relpath(path, os.path.join(REPO, "Tests", "fixtures", "agents")).split(os.sep)
+    parts = os.path.relpath(path, fx_dir).split(os.sep)
     if len(parts) == 3 and (parts[0] != src.get("agent") or parts[1] != src.get("version")):
         rep.add("FAIL", "%s: directory does not match source.agent/version" % name)
     leaks = [s for s in walk_strings(fx.get("messages")) if MACHINE_PATH.search(s)]
@@ -588,10 +591,16 @@ def main(argv):
     fixtures = sorted(glob.glob(os.path.join(fx_dir, "*", "*", "*.json")))
     extra = {"WS": "C:\\ws", "OUTSIDE": "C:\\outside"}
     fixture_sample = fixtures[0] if fixtures else None
-    for p in sorted(glob.glob(os.path.join(scen_dir, "*.json"))):
+    scenarios = sorted(glob.glob(os.path.join(scen_dir, "*.json")))
+    # A wrong --scenarios/--fixtures path must not look like a clean run.
+    if not scenarios:
+        rep.add("FAIL", "no scenario scripts found in %s" % scen_dir)
+    if not fixtures:
+        rep.add("FAIL", "no fixtures found in %s (expected <agent>/<version>/<case>.json)" % fx_dir)
+    for p in scenarios:
         check_scenario(val, rep, p, extra, fixture_sample)
     for p in fixtures:
-        check_fixture(val, rep, p, extra)
+        check_fixture(val, rep, p, extra, fx_dir)
     for p in transcripts:
         check_transcript(val, rep, p)
     print("\n".join(rep.lines))
