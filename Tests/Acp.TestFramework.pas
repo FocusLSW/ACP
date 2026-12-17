@@ -40,11 +40,36 @@ unit Acp.TestFramework;
   <exe>_MemoryManager_EventLog.txt next to the executable. After each child
   process ends the parent renames that file to
   <exe>.test-<Id>_MemoryManager_EventLog.txt and reports the test as FAIL,
-  so every log written by a child belongs to exactly one test. Logs written
-  by the parent itself or by other programs keep their own names.
+  so every log written by a child belongs to exactly one test. A log that is
+  already there before the first child starts is renamed to
+  <exe>.before-run_MemoryManager_EventLog.txt. Logs written by the parent
+  itself (for example its own leak report at exit) or by other programs keep
+  their own names.
+
+  --isolate children run in a kill-on-close job object when Windows allows
+  it: a timeout terminates the child and everything it started, and processes
+  a child leaves behind are killed when it ends.
+
+  Without --isolate a test that exceeds --timeout-ms aborts the whole run:
+  the report lists it as FAIL and every test after it as FAIL "not run", and
+  the exit code follows the usual rules. The process ends without
+  finalization, so FastMM writes no leak report for an aborted run; use
+  --isolate (the Windows validation kit always does).
+
+  Without --isolate an EAccessViolation or EInvalidPointer may have damaged
+  the heap: the outcomes of later tests carry a note and the exit code is 1
+  even if the faulting test is in pending-fix.
+
+  The runner turns off Windows Error Reporting / critical-error dialogs
+  (SetErrorMode) so that a crash ends the process instead of waiting for a
+  dialog; children inherit this.
 
   Check* may be called from a background thread; a failure there is recorded
   and the test is reported FAIL even if the exception is caught by the thread.
+  Tests must join the threads they start before returning: a failure from a
+  thread that outlived its test is reported as RUNNER-STRAY when no test is
+  running, but is attributed to whatever test is running at that moment
+  (with --isolate every test has its own process, so this cannot happen).
   Only the test thread should call Skip. }
 
 interface
@@ -123,6 +148,9 @@ type
     DurationMs: Int64;
     Assertions: Integer;
     Message: string;
+    { True when the test ended with EAccessViolation or EInvalidPointer: the
+      heap of this process may be damaged. }
+    MemoryFault: Boolean;
   end;
 
   TRunnerOptions = record
@@ -179,6 +207,13 @@ var
   GRunOptions: TRunnerOptions;
   GRunStartedUtc: string = '';
   GRunQuiet: Boolean = False;
+  { Tests selected for this in-process run and the index of the running one;
+    the watchdog reports the tests after it as not run. }
+  GRunSelected: TList<TRegisteredTest> = nil;
+  GRunIndex: Integer = -1;
+  { Check failures raised while no test was running (a thread left behind by
+    an earlier test); guarded by GContextLock. }
+  GStrayFailures: TStringList = nil;
   { Resolved test data folder, without a trailing delimiter; '' = not found. }
   GDataDir: string = '';
 
@@ -239,6 +274,21 @@ begin
       Result[i] := ' ';
 end;
 
+{ True when S[i] is a UTF-16 surrogate that is not half of a valid pair.
+  Such a character cannot be encoded as UTF-8; the reports write U+FFFD. }
+function IsLoneSurrogate(const S: string; i: Integer): Boolean;
+var
+  C: Char;
+begin
+  C := S[i];
+  if (C >= #$D800) and (C <= #$DBFF) then
+    Result := not ((i < Length(S)) and (S[i + 1] >= #$DC00) and (S[i + 1] <= #$DFFF))
+  else if (C >= #$DC00) and (C <= #$DFFF) then
+    Result := not ((i > 1) and (S[i - 1] >= #$D800) and (S[i - 1] <= #$DBFF))
+  else
+    Result := False;
+end;
+
 function JsonEscape(const S: string): string;
 var
   SB: TStringBuilder;
@@ -261,6 +311,8 @@ begin
       else
         if Ord(C) < $20 then
           SB.Append('\u' + LowerCase(IntToHex(Ord(C), 4)))
+        else if IsLoneSurrogate(S, i) then
+          SB.Append(Char($FFFD))
         else
           SB.Append(C);
       end;
@@ -294,7 +346,8 @@ begin
       else
         { Other control characters are not allowed in XML 1.0, not even as
           character references. }
-        if (Ord(C) < $20) or (Ord(C) = $FFFE) or (Ord(C) = $FFFF) then
+        if (Ord(C) < $20) or (Ord(C) = $FFFE) or (Ord(C) = $FFFF) or
+           IsLoneSurrogate(S, i) then
           SB.Append(Char($FFFD))
         else
           SB.Append(C);
@@ -451,6 +504,8 @@ begin
     GRegistrationErrors := TStringList.Create;
   if GContextLock = nil then
     GContextLock := TCriticalSection.Create;
+  if GStrayFailures = nil then
+    GStrayFailures := TStringList.Create;
 end;
 
 procedure RegisterTest(const Id, Name, Suite: string; const Proc: TTestProc);
@@ -498,13 +553,25 @@ begin
   M := Msg;
   if M = '' then
     M := 'Check failed';
-  if (GContextLock <> nil) and GContext.Active and
-     (GetCurrentThreadId <> GContext.ThreadId) then
+  if GContextLock <> nil then
   begin
     GContextLock.Enter;
     try
-      if GContext.AsyncFailure = '' then
-        GContext.AsyncFailure := M;
+      if not GContext.Active then
+      begin
+        { No test is running: a thread started by an earlier test is still
+          checking. The run reports this as a failure of its own. A thread
+          that outlives its test and fails while the NEXT test runs is
+          attributed to that test; tests must join the threads they start
+          (with --isolate every test has its own process). }
+        if GStrayFailures <> nil then
+          GStrayFailures.Add(M);
+      end
+      else if GetCurrentThreadId <> GContext.ThreadId then
+      begin
+        if GContext.AsyncFailure = '' then
+          GContext.AsyncFailure := M;
+      end;
     finally
       GContextLock.Leave;
     end;
@@ -650,13 +717,14 @@ begin
 end;
 
 { FastMM4 names its event log after the executable: <exe without .exe> +
-  FASTMM_LOG_SUFFIX. Id = '' gives that default name, otherwise the per-test
-  name the parent of an --isolate run renames it to. }
-function FastMMLogPathFor(const ExePath, Id: string): string;
+  FASTMM_LOG_SUFFIX. Tag = '' gives that default name; otherwise '.<Tag>' is
+  inserted before the suffix ('test-<Id>' for the log of one isolated test,
+  'before-run' for a log found before the first child started). }
+function FastMMLogPathFor(const ExePath, Tag: string): string;
 begin
   Result := ChangeFileExt(ExpandFileName(ExePath), '');
-  if Id <> '' then
-    Result := Result + '.test-' + Id;
+  if Tag <> '' then
+    Result := Result + '.' + Tag;
   Result := Result + FASTMM_LOG_SUFFIX;
 end;
 
@@ -678,13 +746,9 @@ end;
   Executing one test
   --------------------------------------------------------------------------- }
 
-function ExecuteTest(const T: TRegisteredTest): TTestOutcome;
-var
-  Saved: TTestContext;
-  StartTick: UInt64;
-  AsyncMsg, CleanupError, TempDir: string;
+{ A FAIL outcome for T with every other field cleared. }
+function NewOutcome(const T: TRegisteredTest): TTestOutcome;
 begin
-  EnsureGlobals;
   Result.Id := T.Id;
   Result.Name := T.Name;
   Result.Suite := T.Suite;
@@ -692,6 +756,17 @@ begin
   Result.DurationMs := 0;
   Result.Assertions := 0;
   Result.Message := '';
+  Result.MemoryFault := False;
+end;
+
+function ExecuteTest(const T: TRegisteredTest): TTestOutcome;
+var
+  Saved: TTestContext;
+  StartTick: UInt64;
+  AsyncMsg, CleanupError, TempDir: string;
+begin
+  EnsureGlobals;
+  Result := NewOutcome(T);
 
   GContextLock.Enter;
   try
@@ -733,6 +808,7 @@ begin
       begin
         Result.Kind := trFail;
         Result.Message := 'Unhandled exception ' + E.ClassName + ': ' + E.Message;
+        Result.MemoryFault := (E is EAccessViolation) or (E is EInvalidPointer);
       end;
     else
       Result.Kind := trFail;
@@ -811,6 +887,29 @@ begin
         if StrictMode then
           Result := EXIT_FAIL;
     end;
+  end;
+end;
+
+{ Outcomes reported when the watchdog aborts an in-process run: the test that
+  hung (FAIL) and every selected test after it (FAIL, "not run"). The exit
+  code then follows ComputeExitCode, so a hang in a pending-fix test is
+  non-blocking only when no test of another suite was left unrun. }
+function AbortOutcomes(const Hung: TRegisteredTest; TimeoutMs: Cardinal;
+  Assertions: Integer; const Remaining: TArray<TRegisteredTest>): TArray<TTestOutcome>;
+var
+  i: Integer;
+begin
+  SetLength(Result, 1 + Length(Remaining));
+  Result[0] := NewOutcome(Hung);
+  Result[0].DurationMs := TimeoutMs;
+  Result[0].Assertions := Assertions;
+  Result[0].Message := Format('timed out after %d ms; run aborted (use --isolate ' +
+    'to contain hangs)', [Int64(TimeoutMs)]);
+  for i := 0 to High(Remaining) do
+  begin
+    Result[i + 1] := NewOutcome(Remaining[i]);
+    Result[i + 1].Message := 'not run: the run was aborted when ' + Hung.Id +
+      ' timed out';
   end;
 end;
 
@@ -1017,9 +1116,10 @@ end;
 
 procedure TRunWatchdog.Execute;
 var
-  O: TTestOutcome;
+  Aborted: TArray<TTestOutcome>;
+  Remaining: TArray<TRegisteredTest>;
   ReportError: string;
-  ExitCodeValue: Integer;
+  ExitCodeValue, j: Integer;
 begin
   while not Terminated do
   begin
@@ -1029,23 +1129,31 @@ begin
     FLock.Enter;
     if FArmed and (FTest <> nil) and (GetTickCount64 >= FDeadline) then
     begin
-      { Fire. Keep FLock held: the run is over. }
-      O.Id := FTest.Id;
-      O.Name := FTest.Name;
-      O.Suite := FTest.Suite;
-      O.Kind := trFail;
-      O.DurationMs := FTimeoutMs;
-      O.Assertions := GContext.Assertions;
-      O.Message := Format('timed out after %d ms; run aborted (use --isolate to ' +
-        'contain hangs)', [FTimeoutMs]);
+      { Fire. Keep FLock held: the run is over. The process ends without
+        finalization, so FastMM writes no leak report for this run. }
+      ExitCodeValue := EXIT_FAIL;
       try
-        GRunOutcomes.Add(O);
-        if not GRunQuiet then
-          PrintOutcomeLine(O);
+        SetLength(Remaining, 0);
+        if (GRunSelected <> nil) and (GRunIndex >= 0) then
+          for j := GRunIndex + 1 to GRunSelected.Count - 1 do
+          begin
+            SetLength(Remaining, Length(Remaining) + 1);
+            Remaining[High(Remaining)] := GRunSelected[j];
+          end;
+        Aborted := AbortOutcomes(FTest, FTimeoutMs, GContext.Assertions, Remaining);
+        for j := 0 to High(Aborted) do
+        begin
+          GRunOutcomes.Add(Aborted[j]);
+          if not GRunQuiet then
+            PrintOutcomeLine(Aborted[j]);
+        end;
+        ExitCodeValue := ComputeExitCode(GRunOutcomes.ToArray, GRunOptions.StrictMode);
         ReportError := WriteReports(GRunOutcomes.ToArray, GRunOptions, GRunStartedUtc);
         if ReportError <> '' then
+        begin
           Writeln(ErrOutput, ReportError);
-        ExitCodeValue := EXIT_FAIL;
+          ExitCodeValue := EXIT_RUNNER_ERROR;
+        end;
         if not GRunQuiet then
           Writeln('Run aborted by timeout. Exit code: ', ExitCodeValue);
         Flush(Output);
@@ -1074,7 +1182,7 @@ procedure AttachFastMMLog(const Id: string; var O: TTestOutcome);
 var
   TestLog, Error, Note: string;
 begin
-  TestLog := FastMMLogPathFor(ParamStr(0), Id);
+  TestLog := FastMMLogPathFor(ParamStr(0), 'test-' + Id);
   if not ClaimFastMMLog(FastMMLogPathFor(ParamStr(0), ''), TestLog, Error) then
     Exit;
   if Error <> '' then
@@ -1153,8 +1261,105 @@ begin
     SetHandleInformation(H, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
 end;
 
+{ Job object used to contain an isolated child and every process it starts.
+  Declared locally (with names of their own) so that the unit does not depend
+  on which job declarations a given Winapi.Windows version has. The record
+  layouts follow JOBOBJECT_EXTENDED_LIMIT_INFORMATION; with the default record
+  alignment ($A8) they are 144 bytes on Win64 and 112 bytes on Win32. If the
+  size or any call is rejected the child simply runs without a job. }
+type
+  TAcpIoCounters = record
+    ReadOperationCount: UInt64;
+    WriteOperationCount: UInt64;
+    OtherOperationCount: UInt64;
+    ReadTransferCount: UInt64;
+    WriteTransferCount: UInt64;
+    OtherTransferCount: UInt64;
+  end;
+
+  TAcpJobBasicLimit = record
+    PerProcessUserTimeLimit: Int64;
+    PerJobUserTimeLimit: Int64;
+    LimitFlags: DWORD;
+    MinimumWorkingSetSize: NativeUInt;
+    MaximumWorkingSetSize: NativeUInt;
+    ActiveProcessLimit: DWORD;
+    Affinity: NativeUInt;
+    PriorityClass: DWORD;
+    SchedulingClass: DWORD;
+  end;
+
+  TAcpJobExtendedLimit = record
+    BasicLimitInformation: TAcpJobBasicLimit;
+    IoInfo: TAcpIoCounters;
+    ProcessMemoryLimit: NativeUInt;
+    JobMemoryLimit: NativeUInt;
+    PeakProcessMemoryUsed: NativeUInt;
+    PeakJobMemoryUsed: NativeUInt;
+  end;
+
+const
+  ACP_JOB_EXTENDED_LIMIT_INFORMATION = 9;   { JobObjectExtendedLimitInformation }
+  ACP_JOB_LIMIT_KILL_ON_JOB_CLOSE = $00002000;
+
+function AcpCreateJobObject(lpJobAttributes: Pointer; lpName: PWideChar): THandle;
+  stdcall; external kernel32 name 'CreateJobObjectW';
+function AcpSetInformationJobObject(hJob: THandle; InfoClass: Integer;
+  lpJobObjectInfo: Pointer; cbJobObjectInfoLength: DWORD): BOOL;
+  stdcall; external kernel32 name 'SetInformationJobObject';
+function AcpAssignProcessToJobObject(hJob, hProcess: THandle): BOOL;
+  stdcall; external kernel32 name 'AssignProcessToJobObject';
+function AcpTerminateJobObject(hJob: THandle; uExitCode: UINT): BOOL;
+  stdcall; external kernel32 name 'TerminateJobObject';
+
+{ A job whose processes are all killed when its last handle is closed, or 0
+  when that is not available. The handle is not inheritable. }
+function CreateKillOnCloseJob: THandle;
+var
+  Info: TAcpJobExtendedLimit;
+begin
+  Result := AcpCreateJobObject(nil, nil);
+  if Result = 0 then
+    Exit;
+  FillChar(Info, SizeOf(Info), 0);
+  Info.BasicLimitInformation.LimitFlags := ACP_JOB_LIMIT_KILL_ON_JOB_CLOSE;
+  if not AcpSetInformationJobObject(Result, ACP_JOB_EXTENDED_LIMIT_INFORMATION,
+    @Info, SizeOf(Info)) then
+  begin
+    CloseHandle(Result);
+    Result := 0;
+  end;
+end;
+
+{ Final verdict for an isolated child, from the report the child wrote
+  (ReadError = '' when ReadChildReport accepted it) and its exit code. }
+procedure JudgeChild(const ReadError: string; ChildExit: DWORD; var O: TTestOutcome);
+begin
+  if ReadError <> '' then
+  begin
+    O.Kind := trFail;
+    O.Message := Format('%s; child exit code %d ($%x)', [ReadError, Int64(ChildExit), ChildExit]);
+  end
+  else if (ChildExit <> 0) and (ChildExit <> 1) then
+  begin
+    O.Message := Format('child exited abnormally with code %d ($%x); reported %s: %s',
+      [Int64(ChildExit), ChildExit, ResultKindToString(O.Kind), O.Message]);
+    O.Kind := trFail;
+  end
+  else if (ChildExit = 1) and (O.Kind <> trFail) then
+  begin
+    O.Message := Format('child exit code 1 contradicts reported %s: %s',
+      [ResultKindToString(O.Kind), O.Message]);
+    O.Kind := trFail;
+  end;
+end;
+
 { Runs one test in a child process. Returns False (and sets RunnerError) only
-  when the child could not be started; every other problem is a FAIL. }
+  when the child could not be started; every other problem is a FAIL.
+  The child runs in a kill-on-close job when one is available: on a timeout
+  the whole job is terminated, and processes the child left behind (fake
+  agents and the like) are killed when the job handle is closed, so they
+  cannot hold pipes or temp folders that later tests use. }
 function RunIsolated(const T: TRegisteredTest; const Options: TRunnerOptions;
   out O: TTestOutcome; out RunnerError: string): Boolean;
 var
@@ -1164,17 +1369,12 @@ var
   PI: TProcessInformation;
   WaitMs, WaitResult, ChildExit: DWORD;
   StartTick: UInt64;
-  HIn, HOut, HErr: THandle;
+  HIn, HOut, HErr, Job: THandle;
+  InJob, TimedOut: Boolean;
 begin
   Result := True;
   RunnerError := '';
-  O.Id := T.Id;
-  O.Name := T.Name;
-  O.Suite := T.Suite;
-  O.Kind := trFail;
-  O.DurationMs := 0;
-  O.Assertions := 0;
-  O.Message := '';
+  O := NewOutcome(T);
 
   if CreateGUID(G) <> S_OK then
   begin
@@ -1213,14 +1413,24 @@ begin
   FillChar(PI, SizeOf(PI), 0);
 
   Flush(Output);
+  Job := CreateKillOnCloseJob;
   StartTick := GetTickCount64;
-  if not CreateProcess(nil, PChar(CmdLine), nil, nil, True, 0, nil, nil, SI, PI) then
+  if not CreateProcess(nil, PChar(CmdLine), nil, nil, True, CREATE_SUSPENDED,
+    nil, nil, SI, PI) then
   begin
     RunnerError := Format('Cannot start child process for %s (GetLastError=%d)',
       [T.Id, GetLastError]);
+    if Job <> 0 then
+      CloseHandle(Job);
     Exit(False);
   end;
+  TimedOut := False;
+  ChildExit := 0;
   try
+    InJob := False;
+    if Job <> 0 then
+      InJob := AcpAssignProcessToJobObject(Job, PI.hProcess);
+    ResumeThread(PI.hThread);
     CloseHandle(PI.hThread);
     if Options.TimeoutMs = 0 then
       WaitMs := INFINITE
@@ -1230,21 +1440,33 @@ begin
     O.DurationMs := Int64(GetTickCount64 - StartTick);
     if WaitResult <> WAIT_OBJECT_0 then
     begin
-      TerminateProcess(PI.hProcess, 3);
+      TimedOut := True;
+      if InJob then
+        AcpTerminateJobObject(Job, 3)
+      else
+        TerminateProcess(PI.hProcess, 3);
       WaitForSingleObject(PI.hProcess, 10000);
       O.Kind := trFail;
       O.Message := Format('child process did not finish within %d ms and was terminated',
-        [WaitMs]);
-      if FileExists(JsonPath) then
-        System.SysUtils.DeleteFile(JsonPath);
-      AttachFastMMLog(T.Id, O);
-      Exit;
-    end;
-    ChildExit := 0;
-    if not GetExitCodeProcess(PI.hProcess, ChildExit) then
+        [Int64(WaitMs)]);
+      if not InJob then
+        O.Message := O.Message + ' (no job object: processes it started may still run)';
+    end
+    else if not GetExitCodeProcess(PI.hProcess, ChildExit) then
       ChildExit := $FFFFFFFF;
   finally
     CloseHandle(PI.hProcess);
+    { Closing the last handle kills whatever the child left running. }
+    if Job <> 0 then
+      CloseHandle(Job);
+  end;
+
+  if TimedOut then
+  begin
+    if FileExists(JsonPath) then
+      System.SysUtils.DeleteFile(JsonPath);
+    AttachFastMMLog(T.Id, O);
+    Exit;
   end;
 
   try
@@ -1253,24 +1475,7 @@ begin
     if FileExists(JsonPath) then
       System.SysUtils.DeleteFile(JsonPath);
   end;
-
-  if ReadError <> '' then
-  begin
-    O.Kind := trFail;
-    O.Message := Format('%s; child exit code %d ($%x)', [ReadError, ChildExit, ChildExit]);
-  end
-  else if (ChildExit <> 0) and (ChildExit <> 1) then
-  begin
-    O.Message := Format('child exited abnormally with code %d ($%x); reported %s: %s',
-      [ChildExit, ChildExit, ResultKindToString(O.Kind), O.Message]);
-    O.Kind := trFail;
-  end
-  else if (ChildExit = 1) and (O.Kind <> trFail) then
-  begin
-    O.Message := Format('child exit code 1 contradicts reported %s: %s',
-      [ResultKindToString(O.Kind), O.Message]);
-    O.Kind := trFail;
-  end;
+  JudgeChild(ReadError, ChildExit, O);
   AttachFastMMLog(T.Id, O);
 end;
 
@@ -1461,9 +1666,12 @@ var
   Watchdog: TRunWatchdog;
   Outcomes: TArray<TTestOutcome>;
   PendingFails: Integer;
-  StrictNote: string;
+  StrictNote, FaultId, Strays: string;
+  RanAfterFault: Boolean;
 begin
   EnsureGlobals;
+  RanAfterFault := False;
+  FaultId := '';
 
   if GRegistrationErrors.Count > 0 then
   begin
@@ -1557,20 +1765,34 @@ begin
         Watchdog := nil;
         if Options.TimeoutMs > 0 then
           Watchdog := TRunWatchdog.Create;
+        GRunSelected := Selected;
         try
           for i := 0 to Selected.Count - 1 do
           begin
             T := Selected[i];
+            GRunIndex := i;
             if Watchdog <> nil then
               Watchdog.Arm(T, Options.TimeoutMs);
             O := ExecuteTest(T);
             if Watchdog <> nil then
               Watchdog.Disarm;
+            { After an access violation or invalid pointer the heap of this
+              process may be damaged, so later results here are suspect. }
+            if FaultId <> '' then
+            begin
+              RanAfterFault := True;
+              O.Message := O.Message + ' [ran in the same process after a ' +
+                'memory fault in ' + FaultId + '; rerun with --isolate]';
+            end
+            else if O.MemoryFault then
+              FaultId := O.Id;
             GRunOutcomes.Add(O);
             if not GRunQuiet then
               PrintOutcomeLine(O);
           end;
         finally
+          GRunSelected := nil;
+          GRunIndex := -1;
           if Watchdog <> nil then
           begin
             Watchdog.Shutdown;
@@ -1579,8 +1801,53 @@ begin
         end;
       end;
 
+      { Check failures from threads that outlived their test. }
+      GContextLock.Enter;
+      try
+        Strays := Trim(GStrayFailures.Text);
+        GStrayFailures.Clear;
+      finally
+        GContextLock.Leave;
+      end;
+      if Strays <> '' then
+      begin
+        Strays := 'Check failed while no test was running (a thread started ' +
+          'by a test outlived it): ' + OneLine(Strays);
+        if (Options.RunOne <> '') and (GRunOutcomes.Count = 1) then
+        begin
+          { child of an --isolate run: keep exactly one test in the report }
+          O := GRunOutcomes[0];
+          O.Kind := trFail;
+          if O.Message <> '' then
+            O.Message := O.Message + ' | ' + Strays
+          else
+            O.Message := Strays;
+          GRunOutcomes[0] := O;
+        end
+        else
+        begin
+          O := Default(TTestOutcome);
+          O.Id := 'RUNNER-STRAY';
+          O.Name := 'Runner: check failures outside any test';
+          O.Suite := SUITE_DEFAULT;
+          O.Kind := trFail;
+          O.Message := Strays;
+          GRunOutcomes.Add(O);
+          if not GRunQuiet then
+            PrintOutcomeLine(O);
+        end;
+      end;
+
       Outcomes := GRunOutcomes.ToArray;
       Result := ComputeExitCode(Outcomes, Options.StrictMode);
+      if RanAfterFault and (Result = EXIT_OK) then
+      begin
+        { Even when the faulting test is in pending-fix: the tests that ran
+          after it in this process cannot be trusted. }
+        Writeln(ErrOutput, 'Memory fault in ', FaultId, ' and later tests ran in ',
+          'the same process; exit code 1. Use --isolate.');
+        Result := EXIT_FAIL;
+      end;
       ReportError := WriteReports(Outcomes, Options, GRunStartedUtc);
       if ReportError <> '' then
       begin
@@ -1590,6 +1857,9 @@ begin
 
       if not GRunQuiet then
       begin
+        if RanAfterFault then
+          Writeln('WARNING: memory fault in ', FaultId, '; the results of the ',
+            'tests after it in this process are not trustworthy (use --isolate).');
         if Options.StrictMode then
           StrictNote := ', blocking under --strict'
         else
@@ -1614,6 +1884,12 @@ end;
 
 function RunRegisteredTests: Integer;
 begin
+  { No Windows Error Reporting or critical-error dialogs: a crash must end
+    the process (and, under --isolate, be reported as FAIL by the parent)
+    instead of waiting for someone to close a dialog. Children inherit the
+    error mode. }
+  SetErrorMode(SEM_FAILCRITICALERRORS or SEM_NOGPFAULTERRORBOX or
+    SEM_NOOPENFILEERRORBOX);
   try
     Result := DoRun;
   except
@@ -1661,6 +1937,7 @@ begin
     ResultKindToString(O.Kind));
   Check(Pos('EInvalidPointer', O.Message) > 0,
     'FAIL message must name EInvalidPointer, got: ' + O.Message);
+  Check(O.MemoryFault, 'EInvalidPointer marks the outcome as a memory fault');
 end;
 
 procedure SelfTestAccessViolation;
@@ -1676,6 +1953,7 @@ begin
     ResultKindToString(O.Kind));
   Check(Pos('EAccessViolation', O.Message) > 0,
     'FAIL message must name EAccessViolation, got: ' + O.Message);
+  Check(O.MemoryFault, 'EAccessViolation marks the outcome as a memory fault');
 end;
 
 procedure SelfTestNoAssertions;
@@ -1736,6 +2014,7 @@ begin
   Check(Pos('value: expected 3, got 4', O.Message) > 0,
     'failure message preserved, got: ' + O.Message);
   CheckEquals(2, O.Assertions, 'assertions counted up to the failure');
+  Check(not O.MemoryFault, 'a failing check is not a memory fault');
 end;
 
 procedure SelfTestBackgroundCheck;
@@ -1796,6 +2075,12 @@ begin
   CheckEquals(#$FFFD, XmlEscape(#1), 'XML control character replaced');
   CheckEquals('1.234', MsToSecondsString(1234), 'seconds formatting');
   CheckEquals('0.005', MsToSecondsString(5), 'seconds formatting small');
+  { UTF-16 surrogates: a valid pair is kept, a lone half becomes U+FFFD }
+  CheckEquals('a'#$D83D#$DE00'b', JsonEscape('a'#$D83D#$DE00'b'), 'JSON keeps a surrogate pair');
+  CheckEquals('a'#$FFFD'b', JsonEscape('a'#$D83D'b'), 'JSON replaces a lone high surrogate');
+  CheckEquals(#$FFFD'x', JsonEscape(#$DE00'x'), 'JSON replaces a lone low surrogate');
+  CheckEquals(#$FFFD#$D83D#$DE00, XmlEscape(#$D83D#$D83D#$DE00), 'XML: lone high before a pair');
+  CheckEquals(#$D83D#$DE00#$FFFD, XmlEscape(#$D83D#$DE00#$DE00), 'XML: lone low after a pair');
 end;
 
 function MakeOutcome(const Suite: string; Kind: TTestResultKind): TTestOutcome;
@@ -1807,6 +2092,7 @@ begin
   Result.DurationMs := 0;
   Result.Assertions := 1;
   Result.Message := '';
+  Result.MemoryFault := False;
 end;
 
 procedure SelfTestExitCodes;
@@ -1859,11 +2145,13 @@ begin
   CheckEquals('C:\b\Prog_MemoryManager_EventLog.txt',
     FastMMLogPathFor('C:\b\Prog.exe', ''), 'default FastMM log name');
   CheckEquals('C:\b\Prog.test-T-1_x_MemoryManager_EventLog.txt',
-    FastMMLogPathFor('C:\b\Prog.exe', 'T-1_x'), 'per-test FastMM log name');
+    FastMMLogPathFor('C:\b\Prog.exe', 'test-T-1_x'), 'per-test FastMM log name');
+  CheckEquals('C:\b\Prog.before-run_MemoryManager_EventLog.txt',
+    FastMMLogPathFor('C:\b\Prog.exe', 'before-run'), 'log found before the run');
 
   Dir := IncludeTrailingPathDelimiter(TestTempDir);
   DefaultLog := FastMMLogPathFor(Dir + 'Prog.exe', '');
-  TestLog := FastMMLogPathFor(Dir + 'Prog.exe', 'T1');
+  TestLog := FastMMLogPathFor(Dir + 'Prog.exe', 'test-T1');
   Check(not ClaimFastMMLog(DefaultLog, TestLog, Error), 'no log: nothing claimed');
   CheckEquals('', Error, 'no error without a log');
   TFile.WriteAllText(DefaultLog, 'first');
@@ -1872,6 +2160,143 @@ begin
   CheckEquals('', Error, 'claim succeeded');
   Check(not FileExists(DefaultLog), 'default log moved away');
   CheckEquals('first', TFile.ReadAllText(TestLog), 'per-test log replaced with the new content');
+end;
+
+function NewSyntheticTest(const Id, Suite: string): TRegisteredTest;
+begin
+  Result := TRegisteredTest.Create;
+  Result.Id := Id;
+  Result.Name := 'synthetic ' + Id;
+  Result.Suite := Suite;
+end;
+
+procedure SelfTestWatchdogAbort;
+var
+  Hung, LaterPending, LaterDefault: TRegisteredTest;
+  Remaining: TArray<TRegisteredTest>;
+  Done, Aborted, All: TArray<TTestOutcome>;
+  i: Integer;
+begin
+  Hung := NewSyntheticTest('HANG', SUITE_PENDING_FIX);
+  LaterPending := NewSyntheticTest('LATER-P', SUITE_PENDING_FIX);
+  LaterDefault := NewSyntheticTest('LATER-D', SUITE_DEFAULT);
+  try
+    SetLength(Done, 1);
+    Done[0] := MakeOutcome(SUITE_DEFAULT, trPass);
+
+    { a pending-fix test hangs and only pending-fix tests are left }
+    SetLength(Remaining, 1);
+    Remaining[0] := LaterPending;
+    Aborted := AbortOutcomes(Hung, 1000, 2, Remaining);
+    CheckEquals(2, Length(Aborted), 'hung test plus one not-run test');
+    CheckEquals('HANG', Aborted[0].Id, 'first aborted outcome is the hung test');
+    Check(Aborted[0].Kind = trFail, 'hung test is FAIL');
+    Check(Pos('timed out after 1000 ms', Aborted[0].Message) > 0,
+      'hung test message, got: ' + Aborted[0].Message);
+    CheckEquals(2, Aborted[0].Assertions, 'assertions of the hung test kept');
+    Check((Aborted[1].Kind = trFail) and (Pos('not run', Aborted[1].Message) = 1),
+      'later test is FAIL "not run", got: ' + Aborted[1].Message);
+    All := Done;
+    for i := 0 to High(Aborted) do
+    begin
+      SetLength(All, Length(All) + 1);
+      All[High(All)] := Aborted[i];
+    end;
+    CheckEquals(0, ComputeExitCode(All, False),
+      'pending-fix hang with only pending-fix tests left is non-blocking');
+    CheckEquals(1, ComputeExitCode(All, True), 'blocking under --strict');
+
+    { the same hang with a default test left unrun must block }
+    SetLength(Remaining, 2);
+    Remaining[1] := LaterDefault;
+    Aborted := AbortOutcomes(Hung, 1000, 0, Remaining);
+    CheckEquals(3, Length(Aborted), 'hung test plus two not-run tests');
+    CheckEquals(1, ComputeExitCode(Aborted, False),
+      'a default test that never ran makes the run fail');
+
+    { a hung default test blocks by itself }
+    SetLength(Remaining, 0);
+    Aborted := AbortOutcomes(LaterDefault, 50, 0, Remaining);
+    CheckEquals(1, ComputeExitCode(Aborted, False), 'hung default test blocks');
+  finally
+    Hung.Free;
+    LaterPending.Free;
+    LaterDefault.Free;
+  end;
+end;
+
+procedure SelfTestChildReport;
+var
+  Dir, Path: string;
+  T: TRegisteredTest;
+  O: TTestOutcome;
+
+  function Report(const Tests: string): string;
+  begin
+    Result := '{"schema":"' + REPORT_SCHEMA + '","program":"X","started_utc":"",' +
+      '"finished_utc":"","summary":{"pass":0,"fail":0,"skip":0},"tests":[' +
+      Tests + ']}';
+  end;
+
+  function Entry(const Id, ResultText: string): string;
+  begin
+    Result := '{"id":"' + Id + '","name":"n","suite":"default","result":"' +
+      ResultText + '","duration_ms":7,"assertions":3,"message":"m"}';
+  end;
+
+begin
+  Dir := IncludeTrailingPathDelimiter(TestTempDir);
+  Path := Dir + 'child.json';
+  T := NewSyntheticTest('C1', SUITE_DEFAULT);
+  try
+    { what ReadChildReport accepts and rejects }
+    O := NewOutcome(T);
+    CheckEquals('child wrote no report', ReadChildReport(Path, 'C1', O), 'missing report');
+    WriteUtf8File(Path, '{"schema":');
+    Check(ReadChildReport(Path, 'C1', O) <> '', 'invalid JSON rejected');
+    WriteUtf8File(Path, Report(Entry('OTHER', 'PASS')));
+    CheckEquals('child report is for a different test', ReadChildReport(Path, 'C1', O),
+      'report for another test');
+    WriteUtf8File(Path, Report(Entry('C1', 'PASS') + ',' + Entry('C1', 'PASS')));
+    Check(Pos('has 2 tests', ReadChildReport(Path, 'C1', O)) > 0, 'two tests rejected');
+    WriteUtf8File(Path, Report(Entry('C1', 'MAYBE')));
+    CheckEquals('child report has an invalid result', ReadChildReport(Path, 'C1', O),
+      'unknown result rejected');
+    WriteUtf8File(Path, Report(Entry('C1', 'SKIP')));
+    O := NewOutcome(T);
+    CheckEquals('', ReadChildReport(Path, 'C1', O), 'valid report accepted');
+    Check(O.Kind = trSkip, 'result taken from the report');
+    CheckEquals(3, O.Assertions, 'assertions taken from the report');
+    CheckEquals('m', O.Message, 'message taken from the report');
+
+    { how the parent judges the child }
+    O := NewOutcome(T);
+    O.Kind := trPass;
+    JudgeChild('', 0, O);
+    Check(O.Kind = trPass, 'exit 0 + PASS stays PASS');
+    O.Kind := trSkip;
+    JudgeChild('', 0, O);
+    Check(O.Kind = trSkip, 'exit 0 + SKIP stays SKIP');
+    O.Kind := trFail;
+    JudgeChild('', 1, O);
+    Check(O.Kind = trFail, 'exit 1 + FAIL stays FAIL');
+    O.Kind := trPass;
+    JudgeChild('', 1, O);
+    Check(O.Kind = trFail, 'exit 1 contradicting PASS is FAIL');
+    O.Kind := trPass;
+    JudgeChild('', 3, O);
+    Check((O.Kind = trFail) and (Pos('abnormally', O.Message) > 0),
+      'exit 3 (e.g. Halt or a kill) is FAIL, got: ' + O.Message);
+    O.Kind := trPass;
+    JudgeChild('', $C0000005, O);
+    Check(O.Kind = trFail, 'an access-violation exit status is FAIL');
+    O.Kind := trPass;
+    JudgeChild('child wrote no report', 0, O);
+    Check((O.Kind = trFail) and (Pos('child wrote no report', O.Message) = 1),
+      'a missing report is FAIL even with exit 0, got: ' + O.Message);
+  finally
+    T.Free;
+  end;
 end;
 
 procedure RegisterSelfTests;
@@ -1887,6 +2312,8 @@ begin
   RegisterTest('RUNNER09', 'Runner: exit code rules', SUITE_DEFAULT, SelfTestExitCodes);
   RegisterTest('RUNNER10', 'Runner: test data folder resolution', SUITE_DEFAULT, SelfTestDataDirSearch);
   RegisterTest('RUNNER11', 'Runner: FastMM log naming and per-test claim', SUITE_DEFAULT, SelfTestFastMMLogClaim);
+  RegisterTest('RUNNER12', 'Runner: watchdog abort reports unrun tests', SUITE_DEFAULT, SelfTestWatchdogAbort);
+  RegisterTest('RUNNER13', 'Runner: --isolate child report and exit code', SUITE_DEFAULT, SelfTestChildReport);
 end;
 
 initialization
@@ -1897,6 +2324,7 @@ initialization
 finalization
   FreeAndNil(GTests);
   FreeAndNil(GRegistrationErrors);
+  FreeAndNil(GStrayFailures);
   FreeAndNil(GContextLock);
 
 end.

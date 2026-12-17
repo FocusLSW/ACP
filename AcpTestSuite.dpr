@@ -4,11 +4,12 @@ program AcpTestSuite;
 
 { Offline regression suite for the ACP client units.
 
-  The tests live in Tests\Acp.Tests.Legacy.pas (ids T01..T30) and register
-  themselves with Tests\Acp.TestFramework.pas, which also contains the
-  runner self-tests RUNNER01..RUNNER09. Run "AcpTestSuite --help" for the
-  command line; the process exit code is 0 (no failure), 1 (failure) or
-  2 (runner error).
+  Every test unit listed in the uses clause below registers its tests with
+  Tests\Acp.TestFramework.pas from its initialization section (the legacy
+  tests T01..T30 are in Tests\Acp.Tests.Legacy.pas; the framework adds its
+  own RUNNERnn self-tests). "AcpTestSuite --list" prints every registered
+  test with its suite; "AcpTestSuite --help" shows the command line. The
+  process exit code is 0 (no failure), 1 (failure) or 2 (runner error).
 
   Build with -DACP_FASTMM_FULLDEBUG (and FastMM4 on the unit path) to run
   under FastMM4 FullDebugMode with leak reporting on shutdown. }
