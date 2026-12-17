@@ -157,7 +157,8 @@ end;
 
 procedure TEventRecorder.HandleRaw(Direction: TAcpMessageDirection; const RawJson: string);
 begin
-  if (Direction = mdClientToAgent) and (Pos('"session/prompt"', RawJson) > 0) then
+  if (Direction = mdClientToAgent) and (Pos('"session/prompt"',
+    StringReplace(RawJson, '\/', '/', [rfReplaceAll])) > 0) then
   begin
     FLock.Enter;
     try
@@ -724,7 +725,9 @@ begin
     if (PendingBug <> '') <> WantPending then
       Continue;
     Inc(Count);
-    Run := StartScenario('fixture_replay', ['--var', 'FIXTURE=' + F]);
+    { fixtures use ${WS} for the workspace folder }
+    Run := StartScenario('fixture_replay',
+      ['--var', 'FIXTURE=' + F, '--var', 'WS=' + TestTempDir]);
     try
       Session := Run.OpenSession;
       O := RunPrompt(Session, 'replay', PROMPT_TIMEOUT_MS);

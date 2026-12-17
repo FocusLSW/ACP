@@ -118,7 +118,8 @@ begin
   Result := False;
   Lines := Transport.GetWrittenLines;
   for i := 0 to High(Lines) do
-    if Pos(Needle, string(Lines[i])) > 0 then
+    { Delphi writes '/' as '\/' in JSON; compare the unescaped text. }
+    if Pos(Needle, StringReplace(string(Lines[i]), '\/', '/', [rfReplaceAll])) > 0 then
       Exit(True);
 end;
 
