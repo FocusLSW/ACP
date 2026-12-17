@@ -725,7 +725,7 @@ begin
     if (PendingBug <> '') <> WantPending then
       Continue;
     Inc(Count);
-    { fixtures use ${WS} for the workspace folder }
+    // fixtures use ${WS} for the workspace folder
     Run := StartScenario('fixture_replay',
       ['--var', 'FIXTURE=' + F, '--var', 'WS=' + TestTempDir]);
     try
