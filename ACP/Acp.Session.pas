@@ -848,7 +848,7 @@ begin
       except
         on E: Exception do
           if Assigned(FLogger) then
-            FLogger.Log(llError, 'Event callback error: ' + E.Message);
+            FLogger.Log(llError, 'Event callback error: ' + E.ClassName + ': ' + E.Message);
       end;
     finally
       Event.Free;
