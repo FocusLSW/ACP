@@ -10,7 +10,7 @@ unit Acp.Tests.Session;
           TAcpStdioTransport framing rules; they are self-checks of the
           double and do not count as coverage of the production framing,
           which is exercised through real pipes by the FakeAgentV2 tests.
-  LOG-xx: self-test of the recording logger (Acp.TestLogger).
+  TLOG-xx: self-test of the recording logger (Acp.TestLogger).
   SES-xx: agent/session behaviour over the double. Every agent uses the
           recording logger, and each test ends with TAgentFixture.Finish,
           which asserts that no unexpected error was logged by the agent's
@@ -225,7 +225,7 @@ end;
   Recording logger self-test
   --------------------------------------------------------------------------- }
 
-procedure Test_Log01_RecorderClassifiesErrors;
+procedure Test_TLog01_RecorderClassifiesErrors;
 var
   L: ITestLogRecorder;
   T: TThread;
@@ -644,8 +644,8 @@ initialization
     SUITE_DEFAULT, Test_Ses04_StopAndFreeRelease);
   RegisterTest('SES-05', 'BUG-32 injected mode: no process, audit exit marked injected_transport',
     SUITE_DEFAULT, Test_Ses05_InjectedModeReportsNoProcess);
-  RegisterTest('LOG-01', 'Test logger: error lines classified as expected / unexpected',
-    SUITE_DEFAULT, Test_Log01_RecorderClassifiesErrors);
+  RegisterTest('TLOG-01', 'Test logger: error lines classified as expected / unexpected',
+    SUITE_DEFAULT, Test_TLog01_RecorderClassifiesErrors);
   RegisterTest('SES-08', 'BUG-32 fixture: an exception swallowed on the reader thread reaches the test log',
     SUITE_DEFAULT, Test_Ses08_CallbackErrorReachesTestLog);
   RegisterTest('SES-06', 'BUG-32 session/update routed by sessionId, unknown id ignored',
