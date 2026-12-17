@@ -34,6 +34,15 @@ function SanitizeForLog(const S: string): string;
 
 implementation
 
+uses
+  Winapi.Windows;
+
+{ Declared here with a typed buffer pointer so the call does not depend on
+  how a given RTL version declares the buffer parameter. }
+function AcpWriteConsoleW(hConsoleOutput: THandle; lpBuffer: PWideChar;
+  nNumberOfCharsToWrite: DWORD; var lpNumberOfCharsWritten: DWORD;
+  lpReserved: Pointer): BOOL; stdcall; external kernel32 name 'WriteConsoleW';
+
 function LogLevelToString(Level: TAcpLogLevel): string;
 begin
   case Level of
@@ -79,13 +88,74 @@ begin
   inherited;
 end;
 
+{ Console window: write UTF-16 so the text is right whatever the console
+  code page is. Chunked because very large WriteConsoleW calls can fail on
+  older Windows versions; a surrogate pair is never split. }
+procedure WriteTextToConsole(H: THandle; const Text: string);
+const
+  CHUNK_CHARS = 8192;
+var
+  P: PChar;
+  Remaining, ToWrite: Integer;
+  Written: DWORD;
+begin
+  P := PChar(Text);
+  Remaining := Length(Text);
+  while Remaining > 0 do
+  begin
+    ToWrite := Remaining;
+    if ToWrite > CHUNK_CHARS then
+    begin
+      ToWrite := CHUNK_CHARS;
+      if (P[ToWrite - 1] >= #$D800) and (P[ToWrite - 1] <= #$DBFF) then
+        Dec(ToWrite);
+    end;
+    Written := 0;
+    if not AcpWriteConsoleW(H, P, DWORD(ToWrite), Written, nil) then
+      Exit;
+    if Written = 0 then
+      Exit;
+    Inc(P, Integer(Written));
+    Dec(Remaining, Integer(Written));
+  end;
+end;
+
+{ File or pipe (redirected stderr): write UTF-8 bytes, no BOM. }
+procedure WriteTextAsUtf8(H: THandle; const Text: string);
+var
+  Bytes: TBytes;
+  Offset: Integer;
+  Written: DWORD;
+begin
+  Bytes := TEncoding.UTF8.GetBytes(Text);
+  Offset := 0;
+  while Offset < Length(Bytes) do
+  begin
+    Written := 0;
+    if not WriteFile(H, Bytes[Offset], DWORD(Length(Bytes) - Offset), Written, nil) then
+      Exit;
+    if Written = 0 then
+      Exit;
+    Inc(Offset, Integer(Written));
+  end;
+end;
+
 procedure TAcpConsoleLogger.WriteToStdErr(const S: string);
 var
-  Line: UTF8String;
+  H: THandle;
+  Mode: DWORD;
 begin
-  Line := UTF8String(S + #13#10);
+  { The handle is looked up on every call so that a redirection made with
+    SetStdHandle after the logger was created is honoured. Never write to
+    stdout: for an ACP agent process stdout is the protocol channel. }
+  H := GetStdHandle(STD_ERROR_HANDLE);
+  if (H = 0) or (H = INVALID_HANDLE_VALUE) then
+    Exit;  { no stderr (GUI process) }
   try
-    System.Write(Line[1], Length(Line));
+    if GetConsoleMode(H, Mode) then
+      WriteTextToConsole(H, S + #13#10)
+    else
+      WriteTextAsUtf8(H, S + #13#10);
   except
     { Ignore write errors }
   end;
