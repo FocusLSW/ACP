@@ -39,7 +39,8 @@ uses
   Acp.Tests.Legacy in 'Tests\Acp.Tests.Legacy.pas',
   Acp.ByteStreamTransport in 'Tests\Acp.ByteStreamTransport.pas',
   Acp.SessionTestHarness in 'Tests\Acp.SessionTestHarness.pas',
-  Acp.Tests.Session in 'Tests\Acp.Tests.Session.pas';
+  Acp.Tests.Session in 'Tests\Acp.Tests.Session.pas',
+  Acp.Tests.Process in 'Tests\Acp.Tests.Process.pas';
 
 begin
   {$IFDEF ACP_FASTMM_FULLDEBUG}
