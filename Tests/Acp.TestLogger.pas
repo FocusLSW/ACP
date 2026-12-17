@@ -201,9 +201,15 @@ begin
   finally
     FLock.Leave;
   end;
-  { Outside the lock: the report waits for a helper thread. }
+  { Outside the lock: the report waits for a helper thread. If even that
+    fails (no thread could be created), the line is still in FUnexpected
+    and CheckNoUnexpectedErrors reports it; Log itself must not raise into
+    the product code that called it. }
   if Report then
-    ReportBackgroundFailure('unexpected agent error log: ' + Msg);
+    try
+      ReportBackgroundFailure('unexpected agent error log: ' + Msg);
+    except
+    end;
 end;
 
 procedure TTestLogRecorder.SetLogPayloads(Value: Boolean);
