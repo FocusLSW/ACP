@@ -241,6 +241,11 @@ end;
 
 { ---------------------------------------------------------------------------
   T01, T02, T04, T09, T10, T11: JSON-RPC peer over the memory transport
+
+  Every peer in this unit is created with a recording logger
+  (Acp.TestLogger): an exception the peer swallows on its reader or writer
+  thread is only logged, and an unexpected llError line fails the running
+  test.
   --------------------------------------------------------------------------- }
 
 { Test 1: initialize and session/new round trip. (Historically named "Fake
@@ -262,7 +267,7 @@ begin
   InitThread := nil;
   NSThread := nil;
   Transport := NewMemoryTransport(TransportRef);
-  Peer := TAcpJsonRpcPeer.Create(TransportRef);
+  Peer := TAcpJsonRpcPeer.Create(TransportRef, NewTestLogRecorder);
   try
     Transport.Start;
     Peer.Start;
@@ -372,7 +377,7 @@ begin
   Workers := TList<TThread>.Create;
   try
     Transport := NewMemoryTransport(TransportRef);
-    Peer := TAcpJsonRpcPeer.Create(TransportRef);
+    Peer := TAcpJsonRpcPeer.Create(TransportRef, NewTestLogRecorder);
     try
       Transport.Start;
       Peer.Start;
@@ -477,7 +482,7 @@ var
 begin
   Writeln('[Test 4] Timeout when no response');
   Transport := NewMemoryTransport(TransportRef);
-  Peer := TAcpJsonRpcPeer.Create(TransportRef);
+  Peer := TAcpJsonRpcPeer.Create(TransportRef, NewTestLogRecorder);
   try
     Transport.Start;
     Peer.Start;
@@ -516,7 +521,7 @@ begin
   PromptThread := nil;
   Completed := False;
   Transport := NewMemoryTransport(TransportRef);
-  Peer := TAcpJsonRpcPeer.Create(TransportRef);
+  Peer := TAcpJsonRpcPeer.Create(TransportRef, NewTestLogRecorder);
   try
     Transport.Start;
     Peer.Start;
@@ -579,7 +584,7 @@ begin
   Writeln('[Test 11] Permission Agent->Client request');
   PermissionReceived := False;
   Transport := NewMemoryTransport(TransportRef);
-  Peer := TAcpJsonRpcPeer.Create(TransportRef);
+  Peer := TAcpJsonRpcPeer.Create(TransportRef, NewTestLogRecorder);
   try
     Transport.Start;
     Peer.Start;
@@ -648,7 +653,7 @@ begin
   Lock := TCriticalSection.Create;
   try
     Transport := NewMemoryTransport(TransportRef);
-    Peer := TAcpJsonRpcPeer.Create(TransportRef);
+    Peer := TAcpJsonRpcPeer.Create(TransportRef, NewTestLogRecorder);
     try
       Transport.Start;
       Peer.Start;
@@ -785,7 +790,7 @@ begin
       Proc.Start;
       Transport := Proc.GetTransport;
 
-      Peer := TAcpJsonRpcPeer.Create(Transport, nil);
+      Peer := TAcpJsonRpcPeer.Create(Transport, NewTestLogRecorder);
       Peer.OnDisconnected :=
         procedure
         begin
@@ -928,7 +933,7 @@ begin
         GetCurrentProcess, @ChildHandle, SYNCHRONIZE, False, 0) then
         ChildHandle := 0;
       Transport := Proc.GetTransport;
-      Peer := TAcpJsonRpcPeer.Create(Transport, nil);
+      Peer := TAcpJsonRpcPeer.Create(Transport, NewTestLogRecorder);
       Peer.Start;
       InitParams := TJSONObject.Create;
       InitParams.AddPair('protocolVersion', TJSONNumber.Create(1));
@@ -1027,7 +1032,7 @@ begin
     Check(Proc.IsRunning, 'FakeAgent process started');
 
     Transport := Proc.GetTransport;
-    Peer := TAcpJsonRpcPeer.Create(Transport, nil);
+    Peer := TAcpJsonRpcPeer.Create(Transport, NewTestLogRecorder);
     Peer.RegisterNotificationHandler('session/update',
       procedure(const Params: TJSONObject)
       var
