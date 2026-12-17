@@ -1,0 +1,39 @@
+{
+  "source": {
+    "agent": "opencode-rs",
+    "version": "2e3ad81",
+    "origin": "sst/opencode main 2e3ad81, packages/cli-rs/crates/acp/tests/acp/prompt.rs (available_commands_update assertion, about L209-L220); tests/acp/session.rs shows it is sent right after the session/new response (see BUG-18)",
+    "captured_from_live_traffic": false,
+    "reviewed_on": "2026-12-14",
+    "confidence": "high",
+    "confidence_note": "literal value from the project's test"
+  },
+  "messages": [
+    {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "${sid}",
+        "update": {
+          "sessionUpdate": "available_commands_update",
+          "availableCommands": [
+            {
+              "name": "review",
+              "description": "Review changes"
+            },
+            {
+              "name": "compact",
+              "description": "Compact the session"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "expect": {
+    "event_kinds": [
+      "available_commands_update"
+    ],
+    "assert": "event_kinds"
+  }
+}

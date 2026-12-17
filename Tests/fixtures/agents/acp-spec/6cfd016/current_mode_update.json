@@ -1,0 +1,30 @@
+{
+  "source": {
+    "agent": "acp-spec",
+    "version": "6cfd016",
+    "origin": "agentclientprotocol/agent-client-protocol @6cfd016 docs/protocol/v1/session-modes.mdx (current_mode_update example)",
+    "captured_from_live_traffic": false,
+    "reviewed_on": "2026-12-14",
+    "confidence": "high",
+    "confidence_note": "copied from the specification example"
+  },
+  "messages": [
+    {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "${sid}",
+        "update": {
+          "sessionUpdate": "current_mode_update",
+          "currentModeId": "code"
+        }
+      }
+    }
+  ],
+  "expect": {
+    "event_kinds": [
+      "current_mode_update"
+    ],
+    "assert": "event_kinds"
+  }
+}
