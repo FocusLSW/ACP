@@ -49,7 +49,8 @@ uses
   Acp.Tests.JsonRpc in 'Tests\Acp.Tests.JsonRpc.pas',
   Acp.Tests.Logging in 'Tests\Acp.Tests.Logging.pas',
   Acp.Tests.Process in 'Tests\Acp.Tests.Process.pas',
-  Acp.Tests.RunSummary in 'Tests\Acp.Tests.RunSummary.pas';
+  Acp.Tests.RunSummary in 'Tests\Acp.Tests.RunSummary.pas',
+  Acp.Tests.Lifecycle in 'Tests\Acp.Tests.Lifecycle.pas';
 
 begin
   {$IFDEF ACP_FASTMM_FULLDEBUG}
