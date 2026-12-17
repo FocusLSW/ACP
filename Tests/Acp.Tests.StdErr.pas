@@ -381,7 +381,7 @@ end;
 
 initialization
   RegisterTest('STDERR-01', 'BUG-17 stderr flood is drained while the main thread does not service Synchronize (no OnLine)',
-    SUITE_PENDING_FIX, Test_StdErr01_FloodDrainedWithoutHandler);
+    SUITE_DEFAULT, Test_StdErr01_FloodDrainedWithoutHandler);
   RegisterTest('STDERR-02', 'BUG-17 OnLine runs on the reader thread and receives every line',
-    SUITE_PENDING_FIX, Test_StdErr02_HandlerRunsOnReaderThread);
+    SUITE_DEFAULT, Test_StdErr02_HandlerRunsOnReaderThread);
 end.
