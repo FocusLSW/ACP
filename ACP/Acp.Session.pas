@@ -26,6 +26,7 @@ type
     FPromptCount: Integer;     { Prompt calls in progress (not the state: Cancel changes that) }
     FCloseRequested: Boolean;  { removed from the agent; freed when FDispatchCount drops to 0 }
     FReleaseAllowed: Boolean;  { set by TAcpAgent right before it frees the session }
+    FConstructed: Boolean;     { set at the end of Create; see BeforeDestruction }
     procedure SetState(Value: TAcpSessionState);
     function GetConfigOptions: TArray<TAcpSessionConfigOption>;
     procedure UpdateConfigOptions(const NewOptions: TArray<TAcpSessionConfigOption>);
@@ -43,6 +44,10 @@ type
     function GetState: TAcpSessionState;
     function SetConfigOption(const ConfigId, Value: string): TArray<TAcpSessionConfigOption>;
     property SessionId: string read FSessionId;
+    { Called on the JSON-RPC reader thread for each session/update of this
+      session. Set it right after NewSession, before the first Prompt:
+      assigning it while an update is being dispatched is a data race on
+      the method reference. }
     property OnEvent: TAcpEventCallback read FOnEvent write FOnEvent;
     property ConfigOptions: TArray<TAcpSessionConfigOption> read GetConfigOptions;
   end;
@@ -120,19 +125,26 @@ type
     function NewSession(const Cwd: string; const McpServers: TJSONArray = nil): TAcpSession;
     function GetState: TAcpAgentState;
     function GetSession(const SessionId: string): TAcpSession;
-    { Closes a session created by NewSession and sets Session to nil.
-      The session is unregistered first (later session/update messages for
-      its id are treated as unknown), then session/close is sent if the agent
-      advertised sessionCapabilities.close, then the object is freed. If a
-      session/update for it is being dispatched at that moment (e.g. when
-      called from its own OnEvent), the free is deferred until that dispatch
-      returns. Raises EAcpSessionError if the session is not open on this
-      agent or a Prompt call on it has not returned yet (after Cancel, wait
-      for Prompt to return first). When called on the JSON-RPC reader
-      thread (OnEvent, a permission policy, OnRawMessage, OnDisconnected)
-      session/close is not sent, because its response could only be read
-      by that same thread; the session is still closed locally and a
-      warning is logged. Must not run concurrently with Stop or Destroy. }
+    { Closes a session created by NewSession on this agent and sets Session
+      to nil. This is a local operation: the session is unregistered (later
+      session/update messages for its id are treated as unknown) and the
+      object is freed; nothing is sent to the agent (session/close is not
+      used). If a session/update for it is being dispatched at that moment
+      (e.g. when called from its own OnEvent), the free is deferred until
+      that dispatch returns.
+
+      Raises EAcpSessionError, and leaves Session unchanged, if Session is
+      not open on this agent or a Prompt call on it has not returned yet
+      (after Cancel, wait for Prompt to return before closing).
+
+      Threads: may be called from any thread, including the JSON-RPC reader
+      thread (OnEvent of any session); it never waits for the agent.
+      Must not run concurrently with Stop or Destroy of this agent (no
+      public method of TAcpAgent may). Pass only a reference returned by
+      NewSession that has not been closed yet: the check compares pointers,
+      so a stale reference whose memory was reused by a new session would
+      close that session. After CloseSession, other references to the same
+      session (e.g. one captured in a callback) are dangling. }
     procedure CloseSession(var Session: TAcpSession);
     property InitializeResult: TAcpInitializeResult read FInitializeResult;
     function ProcessId: DWORD;
@@ -180,6 +192,7 @@ begin
   FState := assCreated;
   FStateLock := TCriticalSection.Create;
   FConfigOptionsLock := TCriticalSection.Create;
+  FConstructed := True;
 end;
 
 destructor TAcpSession.Destroy;
@@ -193,8 +206,9 @@ procedure TAcpSession.BeforeDestruction;
 begin
   { Same pattern as TInterfacedObject.BeforeDestruction: refuse the free
     before anything is torn down, so a stray Session.Free can no longer turn
-    into a double free in TAcpAgent.Destroy. }
-  if not FReleaseAllowed then
+    into a double free in TAcpAgent.Destroy. A constructor that failed half
+    way is torn down normally, so its exception is not replaced by this one. }
+  if FConstructed and not FReleaseAllowed then
     raise EAcpSessionError.Create(
       'TAcpSession is owned by TAcpAgent; release it with TAcpAgent.CloseSession');
   inherited;
@@ -795,9 +809,6 @@ var
   Registered: Boolean;
   SessionId: string;
   FreeNow: Boolean;
-  SendClose: Boolean;
-  Params: TJSONObject;
-  Response: TJSONObject;
 begin
   Target := Session;
   if Target = nil then
@@ -833,41 +844,8 @@ begin
   end;
   Session := nil;
   { From here on only SessionId is used: when FreeNow is False the dispatcher
-    may free Target at any moment. }
-
-  SendClose := (FState = aasReady) and Assigned(FPeer) and
-    Assigned(FInitializeResult) and
-    FInitializeResult.AgentCapabilities.SessionClose;
-  if SendClose and FPeer.IsReaderThread then
-  begin
-    { The response could only be read by this thread: waiting for it would
-      block every session until the request timed out. Close locally only. }
-    SendClose := False;
-    if Assigned(FLogger) then
-      FLogger.Log(llWarn, 'session/close not sent for ' + SessionId +
-        ': CloseSession was called on the JSON-RPC reader thread');
-  end;
-  if SendClose then
-  begin
-    Params := TJSONObject.Create;
-    Params.AddPair('sessionId', SessionId);
-    try
-      Response := FPeer.SendRequest('session/close', Params,
-        FConfig.RequestTimeoutMs);
-      Response.Free;
-    except
-      on E: Exception do
-      begin
-        { The local session is gone either way. }
-        if Assigned(FAuditLog) then
-          FAuditLog.RecordError(SessionId, E.ClassName,
-            'session/close failed: ' + E.Message);
-        if Assigned(FLogger) then
-          FLogger.Log(llWarn, 'session/close failed for ' + SessionId + ': ' +
-            E.Message);
-      end;
-    end;
-  end;
+    may free Target at any moment. Nothing is sent to the agent, so this
+    never waits and never touches the peer (see the interface comment). }
 
   if Assigned(FAuditLog) then
     FAuditLog.RecordSessionState(SessionId, 'closed');

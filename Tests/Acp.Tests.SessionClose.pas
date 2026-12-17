@@ -483,7 +483,7 @@ initialization
   RegisterTest('SCL-03', 'BUG-08 direct Session.Free is refused and the agent frees it once',
     SUITE_DEFAULT, Test_Scl03_DirectFreeIsRefused);
   RegisterTest('SCL-04', 'BUG-08 CloseSession is local: no session/close, advertised or not',
-    SUITE_PENDING_FIX, Test_Scl04_CloseIsLocalOnly);
+    SUITE_DEFAULT, Test_Scl04_CloseIsLocalOnly);
   RegisterTest('SCL-05', 'BUG-08 CloseSession from the session''s own callback defers the free',
     SUITE_DEFAULT, Test_Scl05_CloseFromOwnCallbackIsDeferred);
   RegisterTest('SCL-06', 'BUG-08 CloseSession is refused while a prompt runs',

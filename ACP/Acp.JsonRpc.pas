@@ -69,7 +69,6 @@ type
     FRequestHandlers: TDictionary<string, TAcpRequestHandler>;
     FNotificationHandlers: TDictionary<string, TAcpNotificationHandler>;
     FReaderThread: TThread;
-    FReaderThreadId: TThreadID;  { 0 when no reader thread is running }
     FWriterQueue: TThreadedQueue<string>;
     FWriterThread: TThread;
     FStopping: Boolean;
@@ -100,10 +99,6 @@ type
     procedure UnregisterRequestHandler(const Method: string);
     procedure UnregisterNotificationHandler(const Method: string);
     procedure FailAllPending(const Reason: string);
-    { True when called on this peer's reader thread, i.e. from a request or
-      notification handler, OnRawMessage or OnDisconnected. A SendRequest
-      made there cannot receive its response (only this thread reads it). }
-    function IsReaderThread: Boolean;
     property OnRawMessage: TAcpRawMessageEvent read FOnRawMessage write FOnRawMessage;
     property OnDisconnected: TThreadProcedure read FOnDisconnected write FOnDisconnected;
   end;
@@ -275,7 +270,6 @@ begin
       DoReaderLoop;
     end);
   FReaderThread.FreeOnTerminate := False;
-  FReaderThreadId := FReaderThread.ThreadID;
   FReaderThread.Start;
 
   if Assigned(FLogger) then
@@ -310,10 +304,7 @@ begin
   if Assigned(FReaderThread) then
   begin
     if WaitForSingleObject(FReaderThread.Handle, THREAD_JOIN_TIMEOUT_MS) = WAIT_OBJECT_0 then
-    begin
-      FreeAndNil(FReaderThread);
-      FReaderThreadId := 0;
-    end
+      FreeAndNil(FReaderThread)
     else
     begin
       if Assigned(FLogger) then
@@ -926,11 +917,6 @@ begin
   finally
     FPendingLock.Leave;
   end;
-end;
-
-function TAcpJsonRpcPeer.IsReaderThread: Boolean;
-begin
-  Result := (FReaderThreadId <> 0) and (FReaderThreadId = GetCurrentThreadId);
 end;
 
 procedure TAcpJsonRpcPeer.HandleDisconnect;
