@@ -77,6 +77,9 @@ type
     class function Default: TAcpAgentConfig; static;
   end;
 
+  { One TAcpAgent instance serves exactly one run: Start, use, Stop, Free.
+    Start after Stop raises EAcpError; create a new instance instead. The
+    sessions of the run stay owned by the agent until it is freed. }
   TAcpAgent = class
   private
     FConfig: TAcpAgentConfig;
@@ -94,6 +97,7 @@ type
     FRunId: string;
     FWorkspaceRoot: string;
     FTimeoutCount: Integer;
+    FStartedOnce: Boolean;
     procedure HandleSessionUpdate(const Params: TJSONObject);
     procedure HandlePermissionRequest(const Id: TAcpRpcId; const Params: TJSONObject; out Result: TJSONObject);
     procedure SetState(Value: TAcpAgentState);
@@ -334,6 +338,7 @@ begin
   FAuditLog := nil;
   FWorkspaceRoot := '';
   FTimeoutCount := 0;
+  FStartedOnce := False;
 end;
 
 destructor TAcpAgent.Destroy;
@@ -396,6 +401,12 @@ var
 begin
   if FState <> aasStopped then
     raise EAcpError.Create('Agent already started');
+  { Refuse a second run before anything is allocated: the previous run's
+    audit log, initialize result and sessions are still owned by this
+    instance (and the sessions refer to its connection). }
+  if FStartedOnce then
+    raise EAcpError.Create('TAcpAgent cannot restart after Stop; create a new TAcpAgent instance');
+  FStartedOnce := True;
 
   SetState(aasStarting);
 
