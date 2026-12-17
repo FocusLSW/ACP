@@ -173,6 +173,9 @@ type
     TempDir: string;
     ThreadId: DWORD;
     AsyncFailure: string;
+    { First exception that escaped a background thread while the test ran. }
+    AsyncException: string;
+    AsyncMemoryFault: Boolean;
   end;
 
   { Aborts the whole run when a test runs longer than the timeout. Used only
@@ -216,6 +219,7 @@ var
   GStrayFailures: TStringList = nil;
   { Resolved test data folder, without a trailing delimiter; '' = not found. }
   GDataDir: string = '';
+  GPrevExceptionAcquired: Pointer = nil;
 
 { ---------------------------------------------------------------------------
   Small helpers
@@ -508,6 +512,46 @@ begin
     GStrayFailures := TStringList.Create;
 end;
 
+{ System.ExceptionAcquired hook. TThread calls AcquireExceptionObject when an
+  exception escapes Execute and keeps it in FatalException, so without this
+  hook a thread that died that way leaves the test green. Never raises. }
+procedure NoteAcquiredException(Obj: TObject);
+type
+  TAcquiredProc = procedure(Obj: TObject);
+var
+  M: string;
+  Fault: Boolean;
+begin
+  if GPrevExceptionAcquired <> nil then
+    TAcquiredProc(GPrevExceptionAcquired)(Obj);
+  if (Obj = nil) or (GContextLock = nil) or (GetCurrentThreadId = MainThreadID) then
+    Exit;
+  { Check and Skip failures are recorded by their own paths; EAbort is silent by
+    design. }
+  if (Obj is ETestFailure) or (Obj is ESkipTest) or (Obj is EAbort) then
+    Exit;
+  M := Obj.ClassName;
+  if Obj is Exception then
+    M := M + ': ' + Exception(Obj).Message;
+  Fault := (Obj is EAccessViolation) or (Obj is EInvalidPointer);
+  GContextLock.Enter;
+  try
+    if not GContext.Active then
+    begin
+      if GStrayFailures <> nil then
+        GStrayFailures.Add('unhandled thread exception ' + M);
+    end
+    else if GetCurrentThreadId <> GContext.ThreadId then
+    begin
+      if GContext.AsyncException = '' then
+        GContext.AsyncException := M;
+      GContext.AsyncMemoryFault := GContext.AsyncMemoryFault or Fault;
+    end;
+  finally
+    GContextLock.Leave;
+  end;
+end;
+
 procedure RegisterTest(const Id, Name, Suite: string; const Proc: TTestProc);
 var
   T: TRegisteredTest;
@@ -763,7 +807,8 @@ function ExecuteTest(const T: TRegisteredTest): TTestOutcome;
 var
   Saved: TTestContext;
   StartTick: UInt64;
-  AsyncMsg, CleanupError, TempDir: string;
+  AsyncMsg, AsyncExc, CleanupError, TempDir: string;
+  AsyncFault: Boolean;
 begin
   EnsureGlobals;
   Result := NewOutcome(T);
@@ -776,6 +821,8 @@ begin
     GContext.TempDir := '';
     GContext.ThreadId := GetCurrentThreadId;
     GContext.AsyncFailure := '';
+    GContext.AsyncException := '';
+    GContext.AsyncMemoryFault := False;
   finally
     GContextLock.Leave;
   end;
@@ -820,6 +867,8 @@ begin
     try
       Result.Assertions := GContext.Assertions;
       AsyncMsg := GContext.AsyncFailure;
+      AsyncExc := GContext.AsyncException;
+      AsyncFault := GContext.AsyncMemoryFault;
       TempDir := GContext.TempDir;
       GContext := Saved;
     finally
@@ -845,6 +894,17 @@ begin
     end
     else if Pos(AsyncMsg, Result.Message) = 0 then
       Result.Message := Result.Message + ' | background thread: ' + AsyncMsg;
+  end;
+  if AsyncExc <> '' then
+  begin
+    if Result.Kind <> trFail then
+    begin
+      Result.Kind := trFail;
+      Result.Message := 'Unhandled exception on a background thread: ' + AsyncExc;
+    end
+    else
+      Result.Message := Result.Message + ' | background thread exception: ' + AsyncExc;
+    Result.MemoryFault := Result.MemoryFault or AsyncFault;
   end;
   if CleanupError <> '' then
   begin
@@ -2299,6 +2359,35 @@ begin
   end;
 end;
 
+procedure SelfTestThreadException;
+var
+  O: TTestOutcome;
+begin
+  O := RunSynthetic(
+    procedure
+    var
+      T: TThread;
+    begin
+      Check(True, 'test thread is fine');
+      T := TThread.CreateAnonymousThread(
+        procedure
+        begin
+          GSelfTestSink := PInteger(nil)^;
+        end);
+      T.FreeOnTerminate := False;
+      try
+        T.Start;
+        T.WaitFor;
+      finally
+        T.Free;
+      end;
+    end);
+  Check(O.Kind = trFail, 'An exception escaping a thread must be reported as FAIL');
+  Check(Pos('EAccessViolation', O.Message) > 0,
+    'FAIL message must name EAccessViolation, got: ' + O.Message);
+  Check(O.MemoryFault, 'A thread access violation marks a memory fault');
+end;
+
 procedure RegisterSelfTests;
 begin
   RegisterTest('RUNNER01', 'Runner: EInvalidPointer is reported as FAIL', SUITE_DEFAULT, SelfTestInvalidPointer);
@@ -2314,14 +2403,18 @@ begin
   RegisterTest('RUNNER11', 'Runner: FastMM log naming and per-test claim', SUITE_DEFAULT, SelfTestFastMMLogClaim);
   RegisterTest('RUNNER12', 'Runner: watchdog abort reports unrun tests', SUITE_DEFAULT, SelfTestWatchdogAbort);
   RegisterTest('RUNNER13', 'Runner: --isolate child report and exit code', SUITE_DEFAULT, SelfTestChildReport);
+  RegisterTest('RUNNER14', 'Runner: exception escaping a thread is FAIL', SUITE_DEFAULT, SelfTestThreadException);
 end;
 
 initialization
   EnsureGlobals;
   GContext.Active := False;
   RegisterSelfTests;
+  GPrevExceptionAcquired := System.ExceptionAcquired;
+  System.ExceptionAcquired := @NoteAcquiredException;
 
 finalization
+  System.ExceptionAcquired := GPrevExceptionAcquired;
   FreeAndNil(GTests);
   FreeAndNil(GRegistrationErrors);
   FreeAndNil(GStrayFailures);
