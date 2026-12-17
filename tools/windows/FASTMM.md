@@ -92,7 +92,7 @@ FullDebug 时工具包会：
 - 在编译参数中追加 `-DACP_FASTMM_FULLDEBUG`，并把 `-FastMM4Dir` 加到单元与包含文件搜索路径；
 - 用 `-GD` 生成详细 map 文件（放在 exe 旁），供 FullDebugMode DLL 把地址解析成单元名和行号；
 - 把 DLL 复制到 `bin\` 与 `bin\Tests\`；
-- 运行前删除 `bin\` 下旧的事件日志，运行后把 `*_MemoryManager_EventLog.txt` 复制到 `results\fastmm\`。
+- 运行前删除 `bin\` 下旧的事件日志；每次运行（`default`、`pending-fix`、`other`）结束后把 `bin\` 下的 `*_MemoryManager_EventLog.txt` **移动**到 `raw\runs\<运行>\fastmm\`，这样每个日志只属于一次运行；替换了路径的副本放在 `results\runs\<运行>\fastmm\`。
 
 FullDebugMode 会让测试变慢。若出现大量超时，可用 `-TestTimeoutMinutes` 放宽整体时限；单个测试的时限由 runner 的 `--timeout-ms` 控制（工具包目前不传该参数，使用 runner 默认值）。
 
@@ -111,9 +111,29 @@ FullDebugMode 会让测试变慢。若出现大量超时，可用 `-TestTimeoutM
 | `A memory block has been leaked. The size is: N` | 一个泄漏块；后面给出类名和分配时的调用栈。 |
 | `This application has leaked memory.` | 关机时的泄漏汇总。 |
 
-工具包对日志按上表前三类句子统计"错误报告数"，按泄漏句子统计"泄漏报告数"，只用于摘要，请直接阅读日志。按 TEST_COVERAGE_GAP B.5.1 的约定，**只要出现 FastMM 事件日志，工具包就判定为失败（退出码 1）**，即使所有测试都是 PASS。
+工具包对日志按上表前三类句子统计"错误报告数"，按泄漏句子统计"泄漏报告数"，只用于摘要，请直接阅读日志。按 TEST_COVERAGE_GAP B.5.1 的约定，**只要出现 FastMM 事件日志，工具包就判定为失败（退出码 1）**，即使所有测试都是 PASS。这条规则不能放宽：不要为了让结果通过而删除日志、调整 FastMM 选项或把某个日志当作"已知问题"忽略。
 
-`--isolate` 模式下所有子进程写同一个日志文件。要把一条报告归属到具体测试，可以对照日志时间与 `results\test-report.json` 中各测试的执行顺序，或看调用栈里的测试过程名；更精确的归属由 runner 分支负责（例如为每个子进程设置不同的日志文件）。
+### 日志归属到测试
+
+`--isolate` 模式下，runner 在每个子进程结束后把 exe 旁的日志改名，工具包按文件名归属：
+
+| 文件名 | 含义 |
+|---|---|
+| `AcpTestSuite.test-<Id>_MemoryManager_EventLog.txt` | 测试 `<Id>` 的子进程写的日志。runner 同时把该测试判为 FAIL，消息中注明日志文件名。 |
+| `AcpTestSuite.before-run_MemoryManager_EventLog.txt` | 第一个子进程启动前 exe 旁已有的日志（上一次运行残留或其他来源），不属于本次任何测试。 |
+| `AcpTestSuite_MemoryManager_EventLog.txt` | runner 父进程自己写的日志（例如退出时的泄漏报告），或未用 `--isolate` 运行时所有测试共用的日志。 |
+| `FakeAgentV2_MemoryManager_EventLog.txt` 等 | 其他程序（FakeAgent 等，若链接了 FastMM4）写的日志。 |
+
+SUMMARY.md 的 FastMM 一节按运行、归属（测试 Id）、程序和文件列出每个日志。
+
+注意：
+
+- 子进程被看门狗超时终止时，FastMM 没有机会在退出时写泄漏报告，所以超时的测试**没有泄漏信息**。该测试本身会因超时判为 FAIL；要查泄漏，先解决超时。
+- runner 会在 `--isolate` 子进程结束后检查日志；若同一时刻并行运行了别的 FullDebug 程序（同一个 `bin\`），日志可能被错误归属。验证期间不要在同一输出目录手工运行测试程序。
+
+### 先跑基线
+
+第一次用 FullDebug 验证某个修复分支之前，先在 `test/trustworthy-runner`（或修复分支的基础提交）上用同样参数跑一次 FullDebug，记下哪些测试已经产生日志。这样能区分"修复引入的问题"和"本来就有的问题"。基线结果同样只走私有渠道（见 README"分享结果之前"）。
 
 如果日志里只有地址没有单元名：确认 exe 旁有同名 `.map` 文件，且 DLL 版本与 FastMM4 源码版本匹配；也可以在 Delphi IDE 中加载该 exe，用 Search > Go to Address 手工定位。
 
