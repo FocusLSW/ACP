@@ -45,7 +45,8 @@ uses
   Acp.Tests.Session in 'Tests\Acp.Tests.Session.pas',
   Acp.Tests.SessionClose in 'Tests\Acp.Tests.SessionClose.pas',
   Acp.Tests.StdErr in 'Tests\Acp.Tests.StdErr.pas',
-  Acp.Tests.UpdateLeak in 'Tests\Acp.Tests.UpdateLeak.pas';
+  Acp.Tests.UpdateLeak in 'Tests\Acp.Tests.UpdateLeak.pas',
+  Acp.Tests.JsonRpc in 'Tests\Acp.Tests.JsonRpc.pas';
 
 begin
   {$IFDEF ACP_FASTMM_FULLDEBUG}
