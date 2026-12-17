@@ -20,7 +20,7 @@ uses
   System.SysUtils, System.Classes, System.JSON, System.SyncObjs,
   System.IOUtils, System.Generics.Collections, Acp.TestFramework, Acp.Types,
   Acp.Errors, Acp.JsonUtils, Acp.Permissions, Acp.Session,
-  Acp.ByteStreamTransport, Acp.TestLogger, Acp.SessionTestHarness;
+  Acp.ByteStreamTransport, Acp.TestLogger, Acp.SessionTestHarness, Acp.Protocol;
 
 type
   { Allows the tool call whose id is 'tc-allow', denies every other one. }
