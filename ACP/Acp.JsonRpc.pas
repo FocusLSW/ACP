@@ -360,7 +360,7 @@ begin
       on E: Exception do
       begin
         if Assigned(FLogger) then
-          FLogger.Log(llError, 'Reader error: ' + E.Message);
+          FLogger.Log(llError, 'Reader error: ' + E.ClassName + ': ' + E.Message);
         HandleDisconnect;
         Break;
       end;
@@ -399,7 +399,7 @@ begin
       on E: Exception do
       begin
         if Assigned(FLogger) then
-          FLogger.Log(llError, 'Dispatch error: ' + E.Message);
+          FLogger.Log(llError, 'Dispatch error: ' + E.ClassName + ': ' + E.Message);
       end;
     end;
 
@@ -422,7 +422,7 @@ begin
             on E: Exception do
             begin
               if Assigned(FLogger) then
-                FLogger.Log(llError, 'Writer error: ' + E.Message);
+                FLogger.Log(llError, 'Writer error: ' + E.ClassName + ': ' + E.Message);
             end;
           end;
         end;
@@ -601,7 +601,7 @@ begin
     begin
       SendErrorResponse(Id, JSONRPC_INTERNAL_ERROR, E.Message);
       if Assigned(FLogger) then
-        FLogger.Log(llError, 'Request handler error: ' + E.Message);
+        FLogger.Log(llError, 'Request handler error: ' + E.ClassName + ': ' + E.Message);
     end;
   end;
 end;
@@ -628,7 +628,7 @@ begin
     on E: Exception do
     begin
       if Assigned(FLogger) then
-        FLogger.Log(llError, 'Notification handler error: ' + E.Message);
+        FLogger.Log(llError, 'Notification handler error: ' + E.ClassName + ': ' + E.Message);
     end;
   end;
 end;

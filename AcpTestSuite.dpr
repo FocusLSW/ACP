@@ -35,10 +35,14 @@ uses
   Acp.AuditLog in 'ACP\Acp.AuditLog.pas',
   Acp.PathFence in 'ACP\Acp.PathFence.pas',
   Acp.MemoryTransport in 'Tests\Acp.MemoryTransport.pas',
+  Acp.TestLogger in 'Tests\Acp.TestLogger.pas',
   Acp.TestFramework in 'Tests\Acp.TestFramework.pas',
   Acp.Tests.Legacy in 'Tests\Acp.Tests.Legacy.pas',
   Acp.Test.ScriptEngine in 'Tests\Acp.Test.ScriptEngine.pas',
-  Acp.Tests.FakeAgentV2 in 'Tests\Acp.Tests.FakeAgentV2.pas';
+  Acp.Tests.FakeAgentV2 in 'Tests\Acp.Tests.FakeAgentV2.pas',
+  Acp.ByteStreamTransport in 'Tests\Acp.ByteStreamTransport.pas',
+  Acp.SessionTestHarness in 'Tests\Acp.SessionTestHarness.pas',
+  Acp.Tests.Session in 'Tests\Acp.Tests.Session.pas';
 
 begin
   {$IFDEF ACP_FASTMM_FULLDEBUG}

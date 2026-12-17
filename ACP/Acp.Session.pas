@@ -6,8 +6,8 @@ uses
   System.SysUtils, System.Classes, System.SyncObjs, System.JSON,
   System.Generics.Collections, System.Threading, Winapi.Windows,
   Acp.Types, Acp.Errors, Acp.JsonUtils, Acp.JsonRpc, Acp.Events,
-  Acp.Protocol, Acp.Logging, Acp.Process, Acp.Permissions, Acp.AuditLog,
-  Acp.PathFence;
+  Acp.Protocol, Acp.Logging, Acp.Transport, Acp.Process, Acp.Permissions,
+  Acp.AuditLog, Acp.PathFence;
 
 type
   TAcpAgent = class;
@@ -69,6 +69,11 @@ type
     ExtraProtectedPaths: TArray<string>;
     { Maximum audit log files to retain (0 = no retention). }
     AuditRetention: Integer;
+    { Test seam. nil (default) = spawn Executable via TAcpProcess as before.
+      When assigned, Start uses the returned transport and creates no process;
+      ProcessId then reports 0 and the audit exit record is marked
+      'injected_transport'. }
+    TransportFactory: TAcpTransportFactory;
     class function Default: TAcpAgentConfig; static;
   end;
 
@@ -136,6 +141,7 @@ begin
   Result.AllowedExecutables := [];
   Result.ExtraProtectedPaths := [];
   Result.AuditRetention := 0;
+  Result.TransportFactory := nil;
 end;
 
 { TAcpSession }
@@ -382,6 +388,7 @@ end;
 procedure TAcpAgent.Start;
 var
   ProcConfig: TAcpProcessConfig;
+  Transport: IAcpTransport;
   InitParams: TJSONObject;
   InitResult: TJSONObject;
   ClientInfo: TJSONObject;
@@ -406,20 +413,35 @@ begin
   else
     FAuditLog := nil;
 
-  { Create process config }
-  ProcConfig := TAcpProcessConfig.Default;
-  ProcConfig.Executable := FConfig.Executable;
-  ProcConfig.Arguments := FConfig.Arguments;
-  ProcConfig.WorkingDirectory := FConfig.WorkingDirectory;
-  ProcConfig.StartupTimeoutMs := FConfig.StartupTimeoutMs;
-  ProcConfig.ShutdownTimeoutMs := FConfig.ShutdownTimeoutMs;
+  if Assigned(FConfig.TransportFactory) then
+  begin
+    { Injected transport (tests): no child process is created. }
+    Transport := FConfig.TransportFactory();
+    if not Assigned(Transport) then
+    begin
+      SetState(aasFailed);
+      raise EAcpError.Create('TransportFactory returned nil');
+    end;
+    Transport.Start;
+  end
+  else
+  begin
+    { Create process config }
+    ProcConfig := TAcpProcessConfig.Default;
+    ProcConfig.Executable := FConfig.Executable;
+    ProcConfig.Arguments := FConfig.Arguments;
+    ProcConfig.WorkingDirectory := FConfig.WorkingDirectory;
+    ProcConfig.StartupTimeoutMs := FConfig.StartupTimeoutMs;
+    ProcConfig.ShutdownTimeoutMs := FConfig.ShutdownTimeoutMs;
 
-  { Start process }
-  FProcess := TAcpProcess.Create(ProcConfig, FLogger);
-  FProcess.Start;
+    { Start process }
+    FProcess := TAcpProcess.Create(ProcConfig, FLogger);
+    FProcess.Start;
+    Transport := FProcess.GetTransport;
+  end;
 
   { Create JSON-RPC peer }
-  FPeer := TAcpJsonRpcPeer.Create(FProcess.GetTransport, FLogger);
+  FPeer := TAcpJsonRpcPeer.Create(Transport, FLogger);
   if Assigned(FOnRawMessage) then
     FPeer.OnRawMessage := FOnRawMessage;
   FPeer.OnDisconnected :=
@@ -527,7 +549,10 @@ begin
 
   if Assigned(FAuditLog) then
   begin
-    FAuditLog.RecordExit('agent_stop', Pid, ExitCode, ForceKilled);
+    if Assigned(FConfig.TransportFactory) then
+      FAuditLog.RecordExit('agent_stop_injected_transport', 0, 0, False)
+    else
+      FAuditLog.RecordExit('agent_stop', Pid, ExitCode, ForceKilled);
     { Write run summary }
     var SessionCount := 0;
     FSessionsLock.Enter;
@@ -823,7 +848,7 @@ begin
       except
         on E: Exception do
           if Assigned(FLogger) then
-            FLogger.Log(llError, 'Event callback error: ' + E.Message);
+            FLogger.Log(llError, 'Event callback error: ' + E.ClassName + ': ' + E.Message);
       end;
     finally
       Event.Free;

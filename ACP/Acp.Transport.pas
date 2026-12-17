@@ -22,6 +22,11 @@ type
     function IsConnected: Boolean;
   end;
 
+  { Optional transport factory for TAcpAgentConfig.TransportFactory. When set,
+    TAcpAgent uses the returned transport instead of spawning a child process.
+    Intended for tests (in-process transport doubles). }
+  TAcpTransportFactory = reference to function: IAcpTransport;
+
 implementation
 
 end.
