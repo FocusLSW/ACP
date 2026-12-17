@@ -10,8 +10,15 @@ unit Acp.Tests.UpdateLeak;
     proportional to the batch size. This is a heuristic, not a leak report.
   - ACP_FASTMM_FULLDEBUG build: the built-in manager is replaced, so its
     block counts say nothing; UPD-02 then only drives the updates and the
-    leak is reported by FastMM's leak report at process exit. Run with
-    --isolate so the report is attributed to this test. }
+    leak is reported by FastMM's leak report at process exit. That report
+    covers the whole process: only a run with --isolate, where the runner
+    keeps one FastMM event log per child (see Acp.TestFramework), ties it
+    to this test.
+
+  Both tests end with TAgentFixture.Finish: an exception swallowed on the
+  agent's reader thread (logged at llError) fails the test. The product
+  logs nothing per session/update, so the recording logger does not add
+  heap growth to UPD-02's measurement. }
 
 interface
 
@@ -102,6 +109,7 @@ begin
       CheckEquals(N, F.Agent.AuditLog.EntryCount - Before,
         'one audit session_event entry per session/update');
       CheckEquals(0, F.Agent.AuditLog.WriteErrors, 'audit write errors');
+      F.Finish;
     finally
       F.Free;
     end;
@@ -154,6 +162,7 @@ begin
       { FullDebugMode: the leak report at exit is the assertion. }
       CheckEquals(WARMUP + N + 2, Counter.Count, 'updates delivered');
 {$ENDIF}
+      F.Finish;
     finally
       F.Free;
     end;
