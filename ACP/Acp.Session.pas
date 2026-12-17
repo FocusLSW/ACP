@@ -21,18 +21,33 @@ type
     FStateLock: TCriticalSection;
     FConfigOptions: TArray<TAcpSessionConfigOption>;
     FConfigOptionsLock: TCriticalSection;
+    { Ownership bookkeeping, guarded by the owning agent's FSessionsLock. }
+    FDispatchCount: Integer;   { session/update dispatches in progress }
+    FPromptCount: Integer;     { Prompt calls in progress (not the state: Cancel changes that) }
+    FCloseRequested: Boolean;  { removed from the agent; freed when FDispatchCount drops to 0 }
+    FReleaseAllowed: Boolean;  { set by TAcpAgent right before it frees the session }
+    FConstructed: Boolean;     { set at the end of Create; see BeforeDestruction }
     procedure SetState(Value: TAcpSessionState);
     function GetConfigOptions: TArray<TAcpSessionConfigOption>;
     procedure UpdateConfigOptions(const NewOptions: TArray<TAcpSessionConfigOption>);
+    function RunPrompt(const Prompt: TJSONArray; TimeoutMs: Cardinal): TAcpPromptResult;
   public
     constructor Create(Agent: TAcpAgent; const SessionId: string);
     destructor Destroy; override;
+    { Sessions are owned by TAcpAgent. Freeing one directly raises
+      EAcpSessionError (and leaves it registered and alive); use
+      TAcpAgent.CloseSession instead. }
+    procedure BeforeDestruction; override;
     function Prompt(const Text: string; TimeoutMs: Cardinal = 120000): TAcpPromptResult; overload;
     function Prompt(const Prompt: TJSONArray; TimeoutMs: Cardinal = 120000): TAcpPromptResult; overload;
     procedure Cancel;
     function GetState: TAcpSessionState;
     function SetConfigOption(const ConfigId, Value: string): TArray<TAcpSessionConfigOption>;
     property SessionId: string read FSessionId;
+    { Called on the JSON-RPC reader thread for each session/update of this
+      session. Set it right after NewSession, before the first Prompt:
+      assigning it while an update is being dispatched is a data race on
+      the method reference. }
     property OnEvent: TAcpEventCallback read FOnEvent write FOnEvent;
     property ConfigOptions: TArray<TAcpSessionConfigOption> read GetConfigOptions;
   end;
@@ -95,6 +110,8 @@ type
     FWorkspaceRoot: string;
     FTimeoutCount: Integer;
     procedure HandleSessionUpdate(const Params: TJSONObject);
+    procedure EndSessionDispatch(Session: TAcpSession);
+    procedure ReleaseSessionObject(Session: TAcpSession);
     procedure HandlePermissionRequest(const Id: TAcpRpcId; const Params: TJSONObject; out Result: TJSONObject);
     procedure SetState(Value: TAcpAgentState);
     function ResolveWorkspaceRoot: string;
@@ -108,6 +125,27 @@ type
     function NewSession(const Cwd: string; const McpServers: TJSONArray = nil): TAcpSession;
     function GetState: TAcpAgentState;
     function GetSession(const SessionId: string): TAcpSession;
+    { Closes a session created by NewSession on this agent and sets Session
+      to nil. This is a local operation: the session is unregistered (later
+      session/update messages for its id are treated as unknown) and the
+      object is freed; nothing is sent to the agent (session/close is not
+      used). If a session/update for it is being dispatched at that moment
+      (e.g. when called from its own OnEvent), the free is deferred until
+      that dispatch returns.
+
+      Raises EAcpSessionError, and leaves Session unchanged, if Session is
+      not open on this agent or a Prompt call on it has not returned yet
+      (after Cancel, wait for Prompt to return before closing).
+
+      Threads: may be called from any thread, including the JSON-RPC reader
+      thread (OnEvent of any session); it never waits for the agent.
+      Must not run concurrently with Stop or Destroy of this agent (no
+      public method of TAcpAgent may). Pass only a reference returned by
+      NewSession that has not been closed yet: the check compares pointers,
+      so a stale reference whose memory was reused by a new session would
+      close that session. After CloseSession, other references to the same
+      session (e.g. one captured in a callback) are dangling. }
+    procedure CloseSession(var Session: TAcpSession);
     property InitializeResult: TAcpInitializeResult read FInitializeResult;
     function ProcessId: DWORD;
     property OnDisconnected: TThreadProcedure read FOnDisconnected write FOnDisconnected;
@@ -154,12 +192,25 @@ begin
   FState := assCreated;
   FStateLock := TCriticalSection.Create;
   FConfigOptionsLock := TCriticalSection.Create;
+  FConstructed := True;
 end;
 
 destructor TAcpSession.Destroy;
 begin
   FConfigOptionsLock.Free;
   FStateLock.Free;
+  inherited;
+end;
+
+procedure TAcpSession.BeforeDestruction;
+begin
+  { Same pattern as TInterfacedObject.BeforeDestruction: refuse the free
+    before anything is torn down, so a stray Session.Free can no longer turn
+    into a double free in TAcpAgent.Destroy. A constructor that failed half
+    way is torn down normally, so its exception is not replaced by this one. }
+  if FConstructed and not FReleaseAllowed then
+    raise EAcpSessionError.Create(
+      'TAcpSession is owned by TAcpAgent; release it with TAcpAgent.CloseSession');
   inherited;
 end;
 
@@ -185,6 +236,33 @@ begin
 end;
 
 function TAcpSession.Prompt(const Prompt: TJSONArray; TimeoutMs: Cardinal): TAcpPromptResult;
+begin
+  { CloseSession refuses to close while FPromptCount is not zero. The check
+    and the increment happen under the lock CloseSession uses, so a prompt
+    can neither start on a session that is being closed nor be overtaken by
+    a close. The count is the only reliable "Prompt in progress" signal:
+    Cancel changes the state while Prompt is still waiting. }
+  FAgent.FSessionsLock.Enter;
+  try
+    if FCloseRequested then
+      raise EAcpSessionError.Create('Session is closed or failed');
+    Inc(FPromptCount);
+  finally
+    FAgent.FSessionsLock.Leave;
+  end;
+  try
+    Result := RunPrompt(Prompt, TimeoutMs);
+  finally
+    FAgent.FSessionsLock.Enter;
+    try
+      Dec(FPromptCount);
+    finally
+      FAgent.FSessionsLock.Leave;
+    end;
+  end;
+end;
+
+function TAcpSession.RunPrompt(const Prompt: TJSONArray; TimeoutMs: Cardinal): TAcpPromptResult;
 var
   Params: TJSONObject;
   Response: TJSONObject;
@@ -343,7 +421,7 @@ begin
   FSessionsLock.Enter;
   try
     for var Pair in FSessions do
-      Pair.Value.Free;
+      ReleaseSessionObject(Pair.Value);
     FSessions.Clear;
   finally
     FSessionsLock.Leave;
@@ -651,13 +729,20 @@ begin
   try
     SessionId := RequireString(Response, 'sessionId');
     Result := TAcpSession.Create(Self, SessionId);
-    Result.UpdateConfigOptions(ParseConfigOptions(Response));
-
-    FSessionsLock.Enter;
     try
-      FSessions.Add(SessionId, Result);
-    finally
-      FSessionsLock.Leave;
+      Result.UpdateConfigOptions(ParseConfigOptions(Response));
+
+      FSessionsLock.Enter;
+      try
+        { Raises if the agent repeated the id of a registered session. }
+        FSessions.Add(SessionId, Result);
+      finally
+        FSessionsLock.Leave;
+      end;
+    except
+      { Not registered, so nothing else can reach it. }
+      ReleaseSessionObject(Result);
+      raise;
     end;
 
     if Assigned(FAuditLog) then
@@ -691,6 +776,84 @@ begin
   finally
     FSessionsLock.Leave;
   end;
+end;
+
+procedure TAcpAgent.ReleaseSessionObject(Session: TAcpSession);
+begin
+  Session.FReleaseAllowed := True;
+  Session.Free;
+end;
+
+procedure TAcpAgent.EndSessionDispatch(Session: TAcpSession);
+var
+  FreeNow: Boolean;
+begin
+  FSessionsLock.Enter;
+  try
+    Dec(Session.FDispatchCount);
+    FreeNow := Session.FCloseRequested and (Session.FDispatchCount = 0);
+  finally
+    FSessionsLock.Leave;
+  end;
+  { CloseSession ran while this update was being dispatched and left the
+    free to us. The session is no longer in FSessions, so nothing else can
+    reach it. }
+  if FreeNow then
+    ReleaseSessionObject(Session);
+end;
+
+procedure TAcpAgent.CloseSession(var Session: TAcpSession);
+var
+  Target: TAcpSession;
+  Pair: TPair<string, TAcpSession>;
+  Registered: Boolean;
+  SessionId: string;
+  FreeNow: Boolean;
+begin
+  Target := Session;
+  if Target = nil then
+    Exit;
+
+  FSessionsLock.Enter;
+  try
+    { Compare pointers only: Target may be a stale reference, so it must not
+      be dereferenced before it is known to be registered here. }
+    Registered := False;
+    for Pair in FSessions do
+      if Pair.Value = Target then
+      begin
+        Registered := True;
+        Break;
+      end;
+    if not Registered then
+      raise EAcpSessionError.Create('Session is not open on this agent');
+    { Not the session state: Cancel moves it to cancelling while Prompt is
+      still waiting on another thread and will touch the session when it
+      returns. }
+    if Target.FPromptCount > 0 then
+      raise EAcpSessionError.Create(
+        'Cannot close a session while a Prompt call on it has not returned');
+
+    SessionId := Target.FSessionId;
+    FSessions.Remove(SessionId);
+    Target.SetState(assClosed);
+    Target.FCloseRequested := True;
+    FreeNow := Target.FDispatchCount = 0;
+  finally
+    FSessionsLock.Leave;
+  end;
+  Session := nil;
+  { From here on only SessionId is used: when FreeNow is False the dispatcher
+    may free Target at any moment. Nothing is sent to the agent, so this
+    never waits and never touches the peer (see the interface comment). }
+
+  if Assigned(FAuditLog) then
+    FAuditLog.RecordSessionState(SessionId, 'closed');
+  if Assigned(FLogger) then
+    FLogger.Log(llInfo, 'Session closed: ' + SessionId);
+
+  if FreeNow then
+    ReleaseSessionObject(Target);
 end;
 
 procedure TAcpAgent.HandlePermissionRequest(const Id: TAcpRpcId; const Params: TJSONObject; out Result: TJSONObject);
@@ -822,37 +985,44 @@ begin
         FLogger.Log(llWarn, 'Update for unknown session: ' + SId);
       Exit;
     end;
+    { Keeps Session alive until EndSessionDispatch, even if CloseSession
+      unregisters it meanwhile. }
+    Inc(Session.FDispatchCount);
   finally
     FSessionsLock.Leave;
   end;
 
-  if not TryGetObject(Params, 'update', UpdateObj) then Exit;
+  try
+    if not TryGetObject(Params, 'update', UpdateObj) then Exit;
 
-  if ParseSessionUpdate(UpdateObj, Event) then
-  begin
-    try
-      { Record a short audit entry for the event. }
-      if Assigned(FAuditLog) and TryGetString(UpdateObj, 'sessionUpdate', KindStr) then
-        FAuditLog.WriteEntry('session_event',
-          TJSONObject.Create
-            .AddPair('acp_session_id', SId)
-            .AddPair('event_kind', KindStr));
-      { Keep the session's config option cache in sync when the agent pushes
-        a config_option_update notification (e.g. model fallback). }
-      if Event.Kind = aekConfigOptionUpdate then
-        Session.UpdateConfigOptions(
-          (Event as TAcpConfigOptionUpdateEvent).ConfigOptions);
+    if ParseSessionUpdate(UpdateObj, Event) then
+    begin
       try
-        if Assigned(Session.OnEvent) then
-          Session.OnEvent(Event);
-      except
-        on E: Exception do
-          if Assigned(FLogger) then
-            FLogger.Log(llError, 'Event callback error: ' + E.ClassName + ': ' + E.Message);
+        { Record a short audit entry for the event. }
+        if Assigned(FAuditLog) and TryGetString(UpdateObj, 'sessionUpdate', KindStr) then
+          FAuditLog.WriteEntry('session_event',
+            TJSONObject.Create
+              .AddPair('acp_session_id', SId)
+              .AddPair('event_kind', KindStr));
+        { Keep the session's config option cache in sync when the agent pushes
+          a config_option_update notification (e.g. model fallback). }
+        if Event.Kind = aekConfigOptionUpdate then
+          Session.UpdateConfigOptions(
+            (Event as TAcpConfigOptionUpdateEvent).ConfigOptions);
+        try
+          if Assigned(Session.OnEvent) then
+            Session.OnEvent(Event);
+        except
+          on E: Exception do
+            if Assigned(FLogger) then
+              FLogger.Log(llError, 'Event callback error: ' + E.ClassName + ': ' + E.Message);
+        end;
+      finally
+        Event.Free;
       end;
-    finally
-      Event.Free;
     end;
+  finally
+    EndSessionDispatch(Session);
   end;
 end;
 
