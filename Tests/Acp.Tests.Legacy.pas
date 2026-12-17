@@ -45,7 +45,8 @@ uses
   Acp.AuditLog,
   Acp.PathFence,
   Acp.MemoryTransport,
-  Acp.TestFramework;
+  Acp.TestFramework,
+  Acp.TestLogger;
 
 const
   { CreateSymbolicLinkW flags (winbase.h). Declared here so the test does not
@@ -240,6 +241,11 @@ end;
 
 { ---------------------------------------------------------------------------
   T01, T02, T04, T09, T10, T11: JSON-RPC peer over the memory transport
+
+  Every peer in this unit is created with a recording logger
+  (Acp.TestLogger): an exception the peer swallows on its reader or writer
+  thread is only logged, and an unexpected llError line fails the running
+  test.
   --------------------------------------------------------------------------- }
 
 { Test 1: initialize and session/new round trip. (Historically named "Fake
@@ -261,7 +267,7 @@ begin
   InitThread := nil;
   NSThread := nil;
   Transport := NewMemoryTransport(TransportRef);
-  Peer := TAcpJsonRpcPeer.Create(TransportRef);
+  Peer := TAcpJsonRpcPeer.Create(TransportRef, NewTestLogRecorder);
   try
     Transport.Start;
     Peer.Start;
@@ -371,7 +377,7 @@ begin
   Workers := TList<TThread>.Create;
   try
     Transport := NewMemoryTransport(TransportRef);
-    Peer := TAcpJsonRpcPeer.Create(TransportRef);
+    Peer := TAcpJsonRpcPeer.Create(TransportRef, NewTestLogRecorder);
     try
       Transport.Start;
       Peer.Start;
@@ -476,7 +482,7 @@ var
 begin
   Writeln('[Test 4] Timeout when no response');
   Transport := NewMemoryTransport(TransportRef);
-  Peer := TAcpJsonRpcPeer.Create(TransportRef);
+  Peer := TAcpJsonRpcPeer.Create(TransportRef, NewTestLogRecorder);
   try
     Transport.Start;
     Peer.Start;
@@ -515,7 +521,7 @@ begin
   PromptThread := nil;
   Completed := False;
   Transport := NewMemoryTransport(TransportRef);
-  Peer := TAcpJsonRpcPeer.Create(TransportRef);
+  Peer := TAcpJsonRpcPeer.Create(TransportRef, NewTestLogRecorder);
   try
     Transport.Start;
     Peer.Start;
@@ -578,7 +584,7 @@ begin
   Writeln('[Test 11] Permission Agent->Client request');
   PermissionReceived := False;
   Transport := NewMemoryTransport(TransportRef);
-  Peer := TAcpJsonRpcPeer.Create(TransportRef);
+  Peer := TAcpJsonRpcPeer.Create(TransportRef, NewTestLogRecorder);
   try
     Transport.Start;
     Peer.Start;
@@ -647,7 +653,7 @@ begin
   Lock := TCriticalSection.Create;
   try
     Transport := NewMemoryTransport(TransportRef);
-    Peer := TAcpJsonRpcPeer.Create(TransportRef);
+    Peer := TAcpJsonRpcPeer.Create(TransportRef, NewTestLogRecorder);
     try
       Transport.Start;
       Peer.Start;
@@ -784,7 +790,7 @@ begin
       Proc.Start;
       Transport := Proc.GetTransport;
 
-      Peer := TAcpJsonRpcPeer.Create(Transport, nil);
+      Peer := TAcpJsonRpcPeer.Create(Transport, NewTestLogRecorder);
       Peer.OnDisconnected :=
         procedure
         begin
@@ -927,7 +933,7 @@ begin
         GetCurrentProcess, @ChildHandle, SYNCHRONIZE, False, 0) then
         ChildHandle := 0;
       Transport := Proc.GetTransport;
-      Peer := TAcpJsonRpcPeer.Create(Transport, nil);
+      Peer := TAcpJsonRpcPeer.Create(Transport, NewTestLogRecorder);
       Peer.Start;
       InitParams := TJSONObject.Create;
       InitParams.AddPair('protocolVersion', TJSONNumber.Create(1));
@@ -1026,7 +1032,7 @@ begin
     Check(Proc.IsRunning, 'FakeAgent process started');
 
     Transport := Proc.GetTransport;
-    Peer := TAcpJsonRpcPeer.Create(Transport, nil);
+    Peer := TAcpJsonRpcPeer.Create(Transport, NewTestLogRecorder);
     Peer.RegisterNotificationHandler('session/update',
       procedure(const Params: TJSONObject)
       var
@@ -1228,6 +1234,7 @@ var
   Result_: TAcpPromptResult;
   Ws: string;
   i: Integer;
+  Logger: ITestLogRecorder;
 begin
   Ws := TestTempDir;
   Check(ForceDirectories(AuditDir), 'audit directory created');
@@ -1246,7 +1253,10 @@ begin
   Config.PromptTimeoutMs := 15000;
   Config.ShutdownTimeoutMs := 5000;
 
-  Agent := TAcpAgent.Create(Config, nil);
+  { Errors caught on the agent's threads are only visible through the
+    logger; an unexpected one fails the running test. }
+  Logger := NewTestLogRecorder;
+  Agent := TAcpAgent.Create(Config, Logger);
   try
     { Do NOT set PermissionPolicy explicitly: the agent must build a
       mode-based policy from Config.PermissionMode. }
@@ -1269,6 +1279,7 @@ begin
   finally
     Agent.Free;
   end;
+  Logger.CheckNoUnexpectedErrors('agent error log');
 end;
 
 { Scans an audit log for the last decision entry with one of the given event
