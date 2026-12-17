@@ -1,0 +1,145 @@
+{
+  "source": {
+    "agent": "opencode-rs",
+    "version": "2e3ad81",
+    "origin": "sst/opencode main 2e3ad81, packages/cli-rs/crates/acp: src/update.rs (serde shapes of Chunk, ToolCall, ToolCallUpdate) and tests/acp/prompt.rs (expected update sequence of a turn with reasoning, text and a shell tool call)",
+    "captured_from_live_traffic": false,
+    "reviewed_on": "2026-12-14",
+    "confidence": "medium",
+    "confidence_note": "reconstructed from source and the project's own test expectations; field values partly illustrative"
+  },
+  "messages": [
+    {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "${sid}",
+        "update": {
+          "sessionUpdate": "agent_thought_chunk",
+          "messageId": "msg_assistant:reasoning:0",
+          "content": {
+            "type": "text",
+            "text": "think-1"
+          }
+        }
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "${sid}",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "messageId": "msg_assistant",
+          "content": {
+            "type": "text",
+            "text": "hello"
+          }
+        }
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "${sid}",
+        "update": {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "call_ok",
+          "name": "shell",
+          "title": "shell",
+          "kind": "execute",
+          "status": "pending",
+          "locations": []
+        }
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "${sid}",
+        "update": {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "call_ok",
+          "status": "in_progress",
+          "kind": "execute",
+          "title": "printf done",
+          "locations": [
+            {
+              "path": "${WS}/sub"
+            }
+          ],
+          "rawInput": {
+            "command": "printf done",
+            "workdir": "sub"
+          }
+        }
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "${sid}",
+        "update": {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "call_ok",
+          "status": "completed",
+          "locations": [],
+          "content": [
+            {
+              "type": "content",
+              "content": {
+                "type": "text",
+                "text": "done"
+              }
+            }
+          ],
+          "rawOutput": {
+            "metadata": {
+              "exit": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "${sid}",
+        "update": {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "call_fail",
+          "status": "failed",
+          "locations": [],
+          "content": [
+            {
+              "type": "content",
+              "content": {
+                "type": "text",
+                "text": "not found"
+              }
+            }
+          ],
+          "rawOutput": {
+            "error": "not found"
+          }
+        }
+      }
+    }
+  ],
+  "expect": {
+    "event_kinds": [
+      "agent_thought_chunk",
+      "agent_message_chunk",
+      "tool_call",
+      "tool_call_update",
+      "tool_call_update",
+      "tool_call_update"
+    ],
+    "assert": "event_kinds"
+  }
+}

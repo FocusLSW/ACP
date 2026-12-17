@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "name": "agent_request_unknown_method",
+  "description": "Agent asks the client for a method the client does not implement and records the client's answer as a verdict (expected: JSON-RPC error -32601).",
+  "seed": 1,
+  "profile": "spec-v1",
+  "defaults": {
+    "initialize": "auto",
+    "session_new": "auto",
+    "session_prompt": "manual",
+    "unknown_request": "method_not_found",
+    "cancel": "honor"
+  },
+  "steps": [
+    {
+      "op": "expect",
+      "method": "session/prompt",
+      "timeout_ms": 15000,
+      "capture": {
+        "prompt_id": "$.id"
+      }
+    },
+    {
+      "op": "request",
+      "method": "fs/read_text_file",
+      "id": 5001,
+      "params": {
+        "sessionId": "${sid}",
+        "path": "${WS}/README.md"
+      },
+      "await_response": {
+        "timeout_ms": 5000,
+        "expect_error": {
+          "code": -32601
+        }
+      }
+    },
+    {
+      "op": "reply",
+      "to": "${prompt_id}",
+      "result": {
+        "stopReason": "end_turn"
+      }
+    }
+  ]
+}

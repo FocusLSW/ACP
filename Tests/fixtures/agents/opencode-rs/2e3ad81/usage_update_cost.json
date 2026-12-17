@@ -1,0 +1,35 @@
+{
+  "source": {
+    "agent": "opencode-rs",
+    "version": "2e3ad81",
+    "origin": "sst/opencode main 2e3ad81, packages/cli-rs/crates/acp/tests/acp/prompt.rs (usage_update assertion, about L178-L183)",
+    "captured_from_live_traffic": false,
+    "reviewed_on": "2026-12-14",
+    "confidence": "high",
+    "confidence_note": "literal value from the project's test"
+  },
+  "messages": [
+    {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "${sid}",
+        "update": {
+          "sessionUpdate": "usage_update",
+          "used": 171,
+          "size": 200000,
+          "cost": {
+            "amount": 3.5,
+            "currency": "USD"
+          }
+        }
+      }
+    }
+  ],
+  "expect": {
+    "event_kinds": [
+      "usage_update"
+    ],
+    "assert": "event_kinds"
+  }
+}

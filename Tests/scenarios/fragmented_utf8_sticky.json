@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "name": "fragmented_utf8_sticky",
+  "description": "Update and prompt result written in one buffer (sticky) and cut inside a UTF-8 sequence and inside the second message (TEST_COVERAGE_GAP B.3.9 example 2). split_at computed by tools/fakeagent/gen_scenarios.py for seed 7.",
+  "seed": 7,
+  "profile": "spec-v1",
+  "defaults": {
+    "initialize": "auto",
+    "session_new": "auto",
+    "session_prompt": "manual",
+    "unknown_request": "method_not_found",
+    "cancel": "honor"
+  },
+  "steps": [
+    {
+      "op": "expect",
+      "method": "session/prompt",
+      "timeout_ms": 15000,
+      "capture": {
+        "prompt_id": "$.id"
+      }
+    },
+    {
+      "op": "write_plan",
+      "join": "sticky",
+      "split_at": [
+        1,
+        171,
+        172,
+        196
+      ],
+      "delay_ms": 20,
+      "messages": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "${sid}",
+            "update": {
+              "sessionUpdate": "agent_message_chunk",
+              "content": {
+                "type": "text",
+                "text": "你好，世界"
+              }
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "id": "${prompt_id}",
+          "result": {
+            "stopReason": "end_turn"
+          }
+        }
+      ]
+    },
+    {
+      "op": "mark",
+      "label": "written"
+    }
+  ]
+}

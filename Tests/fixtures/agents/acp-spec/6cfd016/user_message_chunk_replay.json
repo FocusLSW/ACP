@@ -1,0 +1,52 @@
+{
+  "source": {
+    "agent": "acp-spec",
+    "version": "6cfd016",
+    "origin": "agentclientprotocol/agent-client-protocol @6cfd016 docs/protocol/v1/session-setup.mdx (session/load replay example)",
+    "captured_from_live_traffic": false,
+    "reviewed_on": "2026-12-14",
+    "confidence": "high",
+    "confidence_note": "copied from the specification example",
+    "notes": "The current client reports user_message_chunk as an unknown event."
+  },
+  "messages": [
+    {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "${sid}",
+        "update": {
+          "sessionUpdate": "user_message_chunk",
+          "messageId": "msg_user_8f7a1",
+          "content": {
+            "type": "text",
+            "text": "What's the capital of France?"
+          }
+        }
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "${sid}",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "messageId": "msg_agent_c42b9",
+          "content": {
+            "type": "text",
+            "text": "The capital of France is Paris."
+          }
+        }
+      }
+    }
+  ],
+  "expect": {
+    "event_kinds": [
+      "user_message_chunk",
+      "agent_message_chunk"
+    ],
+    "assert": "event_kinds",
+    "pending_bug": "BUG-42"
+  }
+}

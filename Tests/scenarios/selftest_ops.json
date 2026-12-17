@@ -1,0 +1,146 @@
+{
+  "version": 1,
+  "name": "selftest_ops",
+  "description": "Interpreter self-test: loop, sleep jitter, line endings, chunk_size, release by explicit index, exit code.",
+  "seed": 1,
+  "profile": "spec-v1",
+  "defaults": {
+    "initialize": "auto",
+    "session_new": "auto",
+    "session_prompt": "manual",
+    "unknown_request": "method_not_found",
+    "cancel": "honor"
+  },
+  "steps": [
+    {
+      "op": "expect",
+      "method": "session/prompt",
+      "timeout_ms": 15000,
+      "capture": {
+        "prompt_id": "$.id"
+      }
+    },
+    {
+      "op": "loop",
+      "times": 3,
+      "steps": [
+        {
+          "op": "send",
+          "message": {
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+              "sessionId": "${sid}",
+              "update": {
+                "sessionUpdate": "agent_message_chunk",
+                "content": {
+                  "type": "text",
+                  "text": "loop"
+                }
+              }
+            }
+          }
+        },
+        {
+          "op": "sleep_ms",
+          "ms": 5,
+          "jitter_ms": 5
+        }
+      ]
+    },
+    {
+      "op": "write_plan",
+      "line_ending": "crlf",
+      "chunk_size": 7,
+      "messages": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "${sid}",
+            "update": {
+              "sessionUpdate": "agent_message_chunk",
+              "content": {
+                "type": "text",
+                "text": "crlf framed"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "op": "write_plan",
+      "line_ending": "none",
+      "messages": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "${sid}",
+            "update": {
+              "sessionUpdate": "agent_message_chunk",
+              "content": {
+                "type": "text",
+                "text": "no newline yet"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "op": "send_raw",
+      "text": "",
+      "note": "terminates the line left open by line_ending none"
+    },
+    {
+      "op": "reply",
+      "to": "${prompt_id}",
+      "result": {
+        "stopReason": "end_turn"
+      }
+    },
+    {
+      "op": "hold",
+      "method": "session/prompt",
+      "count": 2,
+      "as": "h",
+      "timeout_ms": 15000
+    },
+    {
+      "op": "release",
+      "as": "h",
+      "order": [
+        1,
+        0
+      ],
+      "result": {
+        "stopReason": "end_turn"
+      }
+    },
+    {
+      "op": "mark",
+      "label": "before_exit"
+    },
+    {
+      "op": "expect",
+      "method": "session/prompt",
+      "timeout_ms": 15000,
+      "capture": {
+        "last": "$.id"
+      }
+    },
+    {
+      "op": "reply",
+      "to": "${last}",
+      "result": {
+        "stopReason": "refusal"
+      }
+    },
+    {
+      "op": "exit",
+      "code": 7
+    }
+  ]
+}
