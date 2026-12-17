@@ -811,6 +811,7 @@ var
   UpdateObj: TJSONObject;
   Event: TAcpEvent;
   KindStr: string;
+  AuditPayload: TJSONObject;
 begin
   if not TryGetString(Params, 'sessionId', SId) then Exit;
 
@@ -831,12 +832,19 @@ begin
   if ParseSessionUpdate(UpdateObj, Event) then
   begin
     try
-      { Record a short audit entry for the event. }
+      { Record a short audit entry for the event. WriteEntry clones the
+        payload and does not take ownership, so free it here. }
       if Assigned(FAuditLog) and TryGetString(UpdateObj, 'sessionUpdate', KindStr) then
-        FAuditLog.WriteEntry('session_event',
-          TJSONObject.Create
-            .AddPair('acp_session_id', SId)
-            .AddPair('event_kind', KindStr));
+      begin
+        AuditPayload := TJSONObject.Create;
+        try
+          AuditPayload.AddPair('acp_session_id', SId);
+          AuditPayload.AddPair('event_kind', KindStr);
+          FAuditLog.WriteEntry('session_event', AuditPayload);
+        finally
+          AuditPayload.Free;
+        end;
+      end;
       { Keep the session's config option cache in sync when the agent pushes
         a config_option_update notification (e.g. model fallback). }
       if Event.Kind = aekConfigOptionUpdate then
