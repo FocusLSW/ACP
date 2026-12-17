@@ -10,6 +10,9 @@ unit Acp.Tests.SessionClose;
   expected to fail. With the fix a direct Session.Free is refused (SCL-03),
   so SCL-01/SCL-02 now close through the new API.
 
+  CloseSession is a local operation (unregister, deferred free); it does
+  not send session/close to the agent (SCL-04, SCL-08).
+
   Every agent uses the fixture's recording logger and each test ends with
   TAgentFixture.Finish, so an exception swallowed on the reader thread (for
   example an invalid free during a deferred release) fails the test.
@@ -146,12 +149,11 @@ begin
   end;
 end;
 
-procedure RunCloseCapability(Advertise: Boolean);
+procedure RunLocalClose(Advertise: Boolean);
 var
   F: TAgentFixture;
   Session: TAcpSession;
   Id: string;
-  Idx: Integer;
 begin
   F := TAgentFixture.Create(TestTempDir, '-');
   try
@@ -162,18 +164,14 @@ begin
     Session := F.Agent.NewSession(TestTempDir);
     Id := Session.SessionId;
     F.Agent.CloseSession(Session);
-    if Advertise then
-    begin
-      { CloseSession waits for the response, so the line is already there. }
-      CheckEquals(1, CountWrittenMethod(F.Transport, 'session/close'),
-        'session/close sent when advertised');
-      Idx := IndexOfWrittenMethod(F.Transport, 'session/close');
-      CheckEquals(Id, WrittenParamString(F.Transport, Idx, 'sessionId'),
-        'session/close carries the session id');
-    end
-    else
-      CheckEquals(0, CountWrittenMethod(F.Transport, 'session/close'),
-        'session/close must not be sent when the agent does not advertise it');
+    Check(Session = nil, 'CloseSession clears the caller''s reference');
+    Check(F.Agent.GetSession(Id) = nil, 'closed session is unregistered');
+    { CloseSession is a local operation: it sends nothing to the agent,
+      whatever the agent advertises. Anything it sent would already be in
+      the transport record when CloseSession returns. }
+    CheckEquals(0, CountWrittenMethod(F.Transport, 'session/close'),
+      'CloseSession must not send session/close (advertised: ' +
+      BoolToStr(Advertise, True) + ')');
     CheckEquals('', F.Transport.CallbackFailure, 'in-process agent script errors');
     F.Finish;
   finally
@@ -181,10 +179,10 @@ begin
   end;
 end;
 
-procedure Test_Scl04_SessionCloseOnlyWhenAdvertised;
+procedure Test_Scl04_CloseIsLocalOnly;
 begin
-  RunCloseCapability(True);
-  RunCloseCapability(False);
+  RunLocalClose(True);
+  RunLocalClose(False);
 end;
 
 procedure Test_Scl05_CloseFromOwnCallbackIsDeferred;
@@ -386,11 +384,11 @@ var
   CloseMs: Int64;
 begin
   { The agent advertises session/close and the session is closed from its
-    own OnEvent, i.e. on the JSON-RPC reader thread. Waiting there for the
-    session/close response would block the only thread that can read it
+    own OnEvent, i.e. on the JSON-RPC reader thread. Any request sent and
+    awaited there would block the only thread that can read its response
     until RequestTimeoutMs (5 s in the fixture) expires and stall every
-    other session meanwhile. CloseSession must close locally, skip the
-    request and log that it did. }
+    other session meanwhile. CloseSession must return at once and send
+    nothing. }
   CloseMs := -1;
   CloseError := '';
   Live := TEventRecorder.Create;
@@ -434,8 +432,6 @@ begin
         IntToStr(TInterlocked.Read(CloseMs)) + ' ms)');
       CheckEquals(0, CountWrittenMethod(F.Transport, 'session/close'),
         'session/close must not be sent from the reader thread');
-      Check(F.Log.CountContaining('session/close not sent') >= 1,
-        'the skipped session/close is logged');
       Check(F.Agent.GetSession(ClosedId) = nil, 'session unregistered');
       Check(Closing = nil, 'CloseSession cleared the captured reference');
       F.Finish;
@@ -486,8 +482,8 @@ initialization
     SUITE_DEFAULT, Test_Scl02_LateUpdateAfterClose);
   RegisterTest('SCL-03', 'BUG-08 direct Session.Free is refused and the agent frees it once',
     SUITE_DEFAULT, Test_Scl03_DirectFreeIsRefused);
-  RegisterTest('SCL-04', 'BUG-08 session/close sent only when sessionCapabilities.close is advertised',
-    SUITE_DEFAULT, Test_Scl04_SessionCloseOnlyWhenAdvertised);
+  RegisterTest('SCL-04', 'BUG-08 CloseSession is local: no session/close, advertised or not',
+    SUITE_PENDING_FIX, Test_Scl04_CloseIsLocalOnly);
   RegisterTest('SCL-05', 'BUG-08 CloseSession from the session''s own callback defers the free',
     SUITE_DEFAULT, Test_Scl05_CloseFromOwnCallbackIsDeferred);
   RegisterTest('SCL-06', 'BUG-08 CloseSession is refused while a prompt runs',
