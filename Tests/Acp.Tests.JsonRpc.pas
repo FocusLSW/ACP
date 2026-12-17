@@ -6,7 +6,12 @@ unit Acp.Tests.JsonRpc;
   RPC-xx: one test per malformed or unusual message shape.
 
   All tests are in the default suite: they describe the behaviour of the
-  fixed peer. }
+  fixed peer.
+
+  Logging: the rig logs to an in-memory sink instead of a recording logger,
+  because several tests provoke llError lines on purpose and inspect them.
+  Every test still fails when the reader, writer or dispatch loop logs an
+  exception (CheckNoThreadErrors). }
 
 interface
 
@@ -239,6 +244,20 @@ begin
   end;
 end;
 
+{ The peer's reader, writer and dispatch loops catch every exception and
+  only log it. These tests provoke other llError lines on purpose (malformed
+  responses, a failing handler), so instead of failing on any error line they
+  fail on the lines that mean one of those loops hit an exception. }
+procedure CheckNoThreadErrors(const LogText: string);
+begin
+  Check(Pos('Reader error: ', LogText) = 0,
+    'the reader thread hit an exception; log was: ' + LogText);
+  Check(Pos('Writer error: ', LogText) = 0,
+    'the writer thread hit an exception; log was: ' + LogText);
+  Check(Pos('Dispatch error: ', LogText) = 0,
+    'the dispatch loop hit an exception; log was: ' + LogText);
+end;
+
 { Sends one request through a rig whose agent answers with Replies.
   Returns the exception class name ('' when the call succeeded); Code and
   Msg describe the exception, ResultJson the successful result. }
@@ -273,10 +292,14 @@ begin
         Msg := E.Message;
       end;
     end;
+    { Join the peer threads first, so that anything they log while stopping
+      is in the sink too. }
+    FreeAndNil(Rig.Peer);
     LogText := Rig.Sink.AllText;
   finally
     Rig.Free;
   end;
+  CheckNoThreadErrors(LogText);
 end;
 
 procedure CheckMalformedResponse(const Reply, What: string);
@@ -446,6 +469,8 @@ begin
       'a request with a null id must not be dispatched as a notification');
     CheckEquals(0, TInterlocked.CompareExchange(RequestCalls, 0, 0),
       'a request with a null id is rejected, not executed');
+    FreeAndNil(Rig.Peer);
+    CheckNoThreadErrors(Rig.Sink.AllText);
   finally
     Rig.Free;
   end;
@@ -484,6 +509,8 @@ begin
       'the exception text must not be sent to the agent: ' + Line);
     Check(Rig.Sink.Contains('internal-detail-7f3a'),
       'the exception text must still be logged locally');
+    FreeAndNil(Rig.Peer);
+    CheckNoThreadErrors(Rig.Sink.AllText);
   finally
     Rig.Free;
   end;
