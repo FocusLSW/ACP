@@ -47,7 +47,8 @@ uses
   Acp.Tests.StdErr in 'Tests\Acp.Tests.StdErr.pas',
   Acp.Tests.UpdateLeak in 'Tests\Acp.Tests.UpdateLeak.pas',
   Acp.Tests.JsonRpc in 'Tests\Acp.Tests.JsonRpc.pas',
-  Acp.Tests.Logging in 'Tests\Acp.Tests.Logging.pas';
+  Acp.Tests.Logging in 'Tests\Acp.Tests.Logging.pas',
+  Acp.Tests.Process in 'Tests\Acp.Tests.Process.pas';
 
 begin
   {$IFDEF ACP_FASTMM_FULLDEBUG}

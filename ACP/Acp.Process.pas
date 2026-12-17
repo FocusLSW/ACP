@@ -87,6 +87,13 @@ type
     property ForceKilled: Boolean read FForceKilled;
   end;
 
+{ Resolves Exe the way TAcpProcess.Start does: an absolute path that exists
+  is used as is; otherwise every entry of PathList (';'-separated, like the
+  PATH environment variable) is tried with .exe, .cmd and .bat. Returns Exe
+  unchanged when nothing matches. Takes the path list as a parameter so it
+  can be tested without changing the process environment. }
+function AcpFindExecutableInPath(const Exe, PathList: string): string;
+
 implementation
 
 { TAcpProcessConfig }
@@ -228,12 +235,12 @@ begin
   inherited;
 end;
 
-function TAcpProcess.FindExecutable(const Exe: string): string;
+function AcpFindExecutableInPath(const Exe, PathList: string): string;
 var
-  FullPath: string;
   Paths: TArray<string>;
   i: Integer;
   TestPath: string;
+  Dir: string;
   Extensions: array[0..2] of string;
 begin
   { If it's an absolute path, use directly }
@@ -249,17 +256,18 @@ begin
   Extensions[2] := '.bat';
 
   { Search in PATH }
-  Paths := GetEnvironmentVariable('PATH').Split([';']);
+  Paths := PathList.Split([';']);
   for i := Low(Paths) to High(Paths) do
   begin
-    if Paths[i] = '' then Continue;
+    { Test the trimmed entry: a blank entry such as the middle one of
+      'C:\a; ;C:\b' must be skipped, not indexed. }
+    Dir := Trim(Paths[i]);
+    if Dir = '' then Continue;
+    Dir := IncludeTrailingPathDelimiter(Dir);
 
     for var ext in Extensions do
     begin
-      TestPath := Trim(Paths[i]);
-      if TestPath[Length(TestPath)] <> '\' then
-        TestPath := TestPath + '\';
-      TestPath := TestPath + Exe + ext;
+      TestPath := Dir + Exe + ext;
       if FileExists(TestPath) then
         Exit(TestPath);
     end;
@@ -267,6 +275,11 @@ begin
 
   { If not found, return as-is and let CreateProcess handle the error }
   Result := Exe;
+end;
+
+function TAcpProcess.FindExecutable(const Exe: string): string;
+begin
+  Result := AcpFindExecutableInPath(Exe, GetEnvironmentVariable('PATH'));
 end;
 
 function TAcpProcess.BuildCommandLine: string;
