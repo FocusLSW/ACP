@@ -1073,6 +1073,15 @@ end;
 
 procedure TAcpJsonRpcPeer.HandleDisconnect;
 begin
+  { Stop closes the transport to unblock the reader, which then sees the
+    closed transport here. That is a normal shutdown, not a disconnect:
+    Stop fails the pending requests itself and OnDisconnected is not fired. }
+  if FStopping then
+  begin
+    if Assigned(FLogger) then
+      FLogger.Log(llDebug, 'Transport closed by Stop');
+    Exit;
+  end;
   if Assigned(FLogger) then
     FLogger.Log(llInfo, 'Agent disconnected');
   FailAllPending('Agent disconnected');

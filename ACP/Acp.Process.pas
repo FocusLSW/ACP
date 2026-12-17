@@ -63,6 +63,7 @@ type
     FTransport: IAcpTransport;
     FState: Integer; { 0=stopped, 1=running, 2=stopping }
     FForceKilled: Boolean;
+    FLastExitCode: DWORD;
     function FindExecutable(const Exe: string): string;
     function BuildCommandLine: string;
     procedure CreatePipes(
@@ -603,6 +604,10 @@ begin
 
   if FProcessHandle <> 0 then
   begin
+    { Keep the exit code: GetExitCode is read after Stop, when the process
+      handle is gone. }
+    if not GetExitCodeProcess(FProcessHandle, FLastExitCode) then
+      FLastExitCode := STILL_ACTIVE;
     CloseHandle(FProcessHandle);
     FProcessHandle := 0;
   end;
@@ -632,7 +637,9 @@ end;
 
 function TAcpProcess.GetExitCode: DWORD;
 begin
-  if FProcessHandle = 0 then Exit(0);
+  { After Stop: the exit code saved when the handle was closed (0 if the
+    process was never started). }
+  if FProcessHandle = 0 then Exit(FLastExitCode);
   GetExitCodeProcess(FProcessHandle, Result);
 end;
 
