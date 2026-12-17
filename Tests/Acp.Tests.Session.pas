@@ -653,5 +653,5 @@ initialization
   RegisterTest('SES-06', 'BUG-32 session/update routed by sessionId, unknown id ignored',
     SUITE_DEFAULT, Test_Ses06_UpdatesRoutedBySessionId);
   RegisterTest('SES-07', 'BUG-46 normal Stop must not fire OnDisconnected',
-    SUITE_PENDING_FIX, Test_Ses07_Bug46_StopIsNotADisconnect);
+    SUITE_DEFAULT, Test_Ses07_Bug46_StopIsNotADisconnect);
 end.

@@ -22,6 +22,10 @@ uses
   System.Hash, System.IOUtils, Winapi.Windows;
 
 type
+  { Outcome of the agent process for the run summary. aesNotApplicable is
+    written as null (no process: injected transport, or none was started). }
+  TAcpExitStatus = (aesNotApplicable, aesOk, aesFailed);
+
   TAcpAuditLog = class
   private
     FLock: TCriticalSection;
@@ -51,7 +55,10 @@ type
     { Write a run summary at shutdown. }
     procedure WriteRunSummary(const SessionCount, AllowCount, DenyCount,
       TimeoutCount, CancelCount, ErrorCount: Integer; ProcessExitOk: Boolean;
-      ForceKilled: Boolean = False);
+      ForceKilled: Boolean = False); overload;
+    procedure WriteRunSummary(const SessionCount, AllowCount, DenyCount,
+      TimeoutCount, CancelCount, ErrorCount: Integer; ProcessExit: TAcpExitStatus;
+      ForceKilled: Boolean); overload;
 
     { Retention: delete old audit files in the specified directory that match
       the 'acp_audit_*.jsonl' pattern, keeping only the most recent MaxFiles.
@@ -573,6 +580,20 @@ procedure TAcpAuditLog.WriteRunSummary(const SessionCount, AllowCount, DenyCount
   TimeoutCount, CancelCount, ErrorCount: Integer; ProcessExitOk: Boolean;
   ForceKilled: Boolean);
 var
+  Status: TAcpExitStatus;
+begin
+  if ProcessExitOk then
+    Status := aesOk
+  else
+    Status := aesFailed;
+  WriteRunSummary(SessionCount, AllowCount, DenyCount, TimeoutCount,
+    CancelCount, ErrorCount, Status, ForceKilled);
+end;
+
+procedure TAcpAuditLog.WriteRunSummary(const SessionCount, AllowCount, DenyCount,
+  TimeoutCount, CancelCount, ErrorCount: Integer; ProcessExit: TAcpExitStatus;
+  ForceKilled: Boolean);
+var
   P: TJSONObject;
 begin
   P := TJSONObject.Create;
@@ -582,7 +603,10 @@ begin
   P.AddPair('timeout_count', TJSONNumber.Create(TimeoutCount));
   P.AddPair('cancel_count', TJSONNumber.Create(CancelCount));
   P.AddPair('error_count', TJSONNumber.Create(ErrorCount));
-  P.AddPair('process_exit_ok', TJSONBool.Create(ProcessExitOk));
+  if ProcessExit = aesNotApplicable then
+    P.AddPair('process_exit_ok', TJSONNull.Create)
+  else
+    P.AddPair('process_exit_ok', TJSONBool.Create(ProcessExit = aesOk));
   P.AddPair('force_killed', TJSONBool.Create(ForceKilled));
   P.AddPair('total_entries', TJSONNumber.Create(FEntryCount));
   P.AddPair('write_errors', TJSONNumber.Create(FWriteErrors));
