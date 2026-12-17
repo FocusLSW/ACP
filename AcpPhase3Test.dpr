@@ -2,6 +2,10 @@ program AcpPhase3Test;
 
 {$APPTYPE CONSOLE}
 
+{ Manual check against a real "opencode acp" (not part of the automated
+  suite). A missing response raises a timeout (exit code 1); the run only
+  counts as passed when the prompt returned a stopReason. }
+
 uses
   System.SysUtils,
   System.Classes,
@@ -27,9 +31,11 @@ var
   SessionId: string;
   UpdateCount: Integer;
   Lock: TCriticalSection;
+  Passed: Boolean;
 
 begin
   ReportMemoryLeaksOnShutdown := True;
+  Passed := False;
   try
     Writeln('=== ACP Phase 3 Test (JSON-RPC) ===');
     Writeln;
@@ -161,6 +167,9 @@ begin
             TryGetString(PromptResult, 'stopReason', StopReason);
             Writeln;
             Writeln('Prompt completed - stopReason: ', StopReason);
+            Passed := StopReason <> '';
+            if not Passed then
+              Writeln('ERROR: prompt response has no stopReason');
 
             var UsageObj: TJSONObject;
             if TryGetObject(PromptResult, 'usage', UsageObj) then
@@ -176,8 +185,6 @@ begin
 
           Writeln;
           Writeln('Total updates received: ', UpdateCount);
-          Writeln;
-          Writeln('Phase 3 test PASSED');
         finally
           Peer.Stop;
           Peer.Free;
@@ -191,7 +198,16 @@ begin
     end;
 
     Writeln;
-    Writeln('Done.');
+    if Passed then
+    begin
+      Writeln('Phase 3 test PASSED');
+      ExitCode := 0;
+    end
+    else
+    begin
+      Writeln('Phase 3 test FAILED');
+      ExitCode := 1;
+    end;
   except
     on E: Exception do
     begin

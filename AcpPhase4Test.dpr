@@ -2,6 +2,10 @@ program AcpPhase4Test;
 
 {$APPTYPE CONSOLE}
 
+{ Manual check against a real "opencode acp" (not part of the automated
+  suite). Exit code 0 only when the first prompt returned a known stopReason
+  and the cancelled prompt returned in time; 1 otherwise. }
+
 uses
   System.SysUtils,
   System.Classes,
@@ -28,9 +32,12 @@ var
   PromptResult: TAcpPromptResult;
   Logger: IAcpLogger;
   AgentText: string;
+  Passed, CancelOk: Boolean;
 
 begin
   ReportMemoryLeaksOnShutdown := True;
+  Passed := False;
+  CancelOk := False;
   try
     Writeln('=== ACP Phase 4 Test (Agent + Session) ===');
     Writeln;
@@ -133,15 +140,23 @@ begin
         Sleep(3000);
         Writeln('Cancelling...');
         Session.Cancel;
-        CancelDone.WaitFor(70000);
-        CancelThread.Free;
-        CancelDone.Free;
+        CancelOk := CancelDone.WaitFor(70000) = wrSignaled;
+        if CancelOk then
+        begin
+          CancelThread.Free;
+          CancelDone.Free;
+        end
+        else
+          { The thread still uses the event; leave both alive. }
+          Writeln('ERROR: the cancelled prompt did not return within 70 s');
 
         Writeln;
         Writeln('Cancellation test done');
         Writeln;
 
-        Writeln('Phase 4 test PASSED');
+        if PromptResult.StopReason = srUnknown then
+          Writeln('ERROR: the first prompt returned no known stopReason');
+        Passed := (PromptResult.StopReason <> srUnknown) and CancelOk;
       finally
         PromptResult.Free;
       end;
@@ -152,7 +167,16 @@ begin
     end;
 
     Writeln;
-    Writeln('Done.');
+    if Passed then
+    begin
+      Writeln('Phase 4 test PASSED');
+      ExitCode := 0;
+    end
+    else
+    begin
+      Writeln('Phase 4 test FAILED');
+      ExitCode := 1;
+    end;
   except
     on E: Exception do
     begin

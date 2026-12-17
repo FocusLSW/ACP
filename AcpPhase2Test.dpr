@@ -2,6 +2,10 @@ program AcpPhase2Test;
 
 {$APPTYPE CONSOLE}
 
+{ Manual check against a real "opencode acp" (not part of the automated
+  suite). Exit code 0 only when both the initialize and the session/new
+  responses arrived; 1 otherwise. }
+
 uses
   System.SysUtils,
   System.Classes,
@@ -20,9 +24,12 @@ var
   InitMsg: UTF8String;
   Response: UTF8String;
   Logger: IAcpLogger;
+  GotResponse, Passed: Boolean;
+  i: Integer;
 
 begin
   ReportMemoryLeaksOnShutdown := True;
+  Passed := False;
   try
     Writeln('=== ACP Phase 2 Test ===');
     Writeln;
@@ -52,7 +59,14 @@ begin
       Transport.SendLine(InitMsg);
 
       { Read response - wait up to 30 seconds }
-      if Transport.ReadLine(Response, 30000) then
+      if not Transport.ReadLine(Response, 30000) then
+        Writeln('ERROR: No initialize response within timeout')
+      else if (Pos('"id":0', string(Response)) = 0) or (Pos('"result"', string(Response)) = 0) then
+      begin
+        Writeln('ERROR: first line is not a successful initialize response:');
+        Writeln(string(Response));
+      end
+      else
       begin
         Writeln('Response received:');
         Writeln(string(Response));
@@ -66,8 +80,7 @@ begin
         Transport.SendLine(InitMsg);
 
         { Read session/new response (might get notifications first) }
-        var GotResponse := False;
-        var i: Integer;
+        GotResponse := False;
         for i := 1 to 50 do
         begin
           if Transport.ReadLine(Response, 10000) then
@@ -75,7 +88,9 @@ begin
             Writeln('RECV: ', Copy(string(Response), 1, 200));
             if Pos('"id":1', string(Response)) > 0 then
             begin
-              GotResponse := True;
+              GotResponse := Pos('"result"', string(Response)) > 0;
+              if not GotResponse then
+                Writeln('ERROR: session/new returned an error');
               Break;
             end;
           end
@@ -83,24 +98,29 @@ begin
             Break;
         end;
 
-        if not GotResponse then
-          Writeln('Did not get session/new response');
-
-        Writeln;
-        Writeln('Phase 2 test PASSED');
-      end
-      else
-      begin
-        Writeln('ERROR: No response within timeout');
+        if GotResponse then
+          Passed := True
+        else
+          Writeln('ERROR: Did not get a session/new response');
       end;
 
     finally
+      Transport := nil;
       Proc.Stop(5000);
       Proc.Free;
     end;
 
     Writeln;
-    Writeln('Done.');
+    if Passed then
+    begin
+      Writeln('Phase 2 test PASSED');
+      ExitCode := 0;
+    end
+    else
+    begin
+      Writeln('Phase 2 test FAILED');
+      ExitCode := 1;
+    end;
   except
     on E: Exception do
     begin
