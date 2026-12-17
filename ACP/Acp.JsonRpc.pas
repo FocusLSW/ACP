@@ -81,6 +81,8 @@ type
     procedure DispatchResponse(const Id: TAcpRpcId; const Msg: TJSONObject);
     procedure DispatchRequest(const Id: TAcpRpcId; const Method: string; const Params: TJSONObject);
     procedure DispatchNotification(const Method: string; const Params: TJSONObject);
+    procedure DispatchNullIdMessage(const Msg: TJSONObject; HasMethod, HasError: Boolean);
+    procedure SendNullIdErrorResponse(Code: Integer; const Msg: string);
     procedure SendJson(const Json: TJSONObject);
     procedure DoWriterLoop;
     procedure DoReaderLoop;
@@ -104,6 +106,39 @@ type
   end;
 
 implementation
+
+const
+  MALFORMED_RESPONSE_PREFIX = 'Malformed JSON-RPC response from agent: ';
+
+{ Error code of a JSON-RPC error object. A missing, non-numeric,
+  non-integer or out-of-range code maps to JSONRPC_INTERNAL_ERROR, so the
+  value is always deterministic. }
+function JsonRpcErrorCodeOf(const ErrorObj: TJSONObject): Integer;
+var
+  CodeVal: TJSONValue;
+  Code64: Int64;
+begin
+  Result := JSONRPC_INTERNAL_ERROR;
+  Code64 := 0;
+  if not Assigned(ErrorObj) then
+    Exit;
+  CodeVal := ErrorObj.FindValue('code');
+  if not (CodeVal is TJSONNumber) then
+    Exit;
+  try
+    Code64 := TJSONNumber(CodeVal).AsInt64;
+  except
+    Exit;
+  end;
+  if (Code64 >= Low(Integer)) and (Code64 <= High(Integer)) then
+    Result := Integer(Code64);
+end;
+
+function NewMalformedResponseError(const Detail: string): EAcpJsonRpcError;
+begin
+  Result := EAcpJsonRpcError.Create(MALFORMED_RESPONSE_PREFIX + Detail,
+    JSONRPC_INTERNAL_ERROR, nil);
+end;
 
 { TAcpRpcId }
 
@@ -467,6 +502,15 @@ begin
   if Assigned(Msg.FindValue('error')) then
     HasError := True;
 
+  { JSON-RPC 2.0: a notification is a message WITHOUT an "id" member. A
+    message whose id is null is a request or a response whose id could not
+    be determined; it must never be dispatched as a notification. }
+  if Assigned(IdVal) and (IdVal is TJSONNull) then
+  begin
+    DispatchNullIdMessage(Msg, HasMethod, HasError);
+    Exit;
+  end;
+
   { Parse ID }
   if HasId then
   begin
@@ -515,13 +559,16 @@ procedure TAcpJsonRpcPeer.DispatchResponse(const Id: TAcpRpcId; const Msg: TJSON
 var
   Key: string;
   Pending: TAcpPendingRequest;
-  ResultObj: TJSONObject;
+  ErrorVal: TJSONValue;
+  ResultVal: TJSONValue;
   ErrorObj: TJSONObject;
   ErrorCode: Integer;
   ErrorMsg: string;
   ErrorData: TJSONValue;
+  DataVal: TJSONValue;
   JErr: EAcpJsonRpcError;
-  CodeInt64: Int64;
+  ResultObj: TJSONObject;
+  Malformed: Boolean;
 begin
   Key := IdKey(Id);
 
@@ -539,37 +586,75 @@ begin
     FPendingLock.Leave;
   end;
 
-  { Check for error }
-  if TryGetObject(Msg, 'error', ErrorObj) then
-  begin
-    ErrorCode := 0;
-    ErrorMsg := '';
-    ErrorData := nil;
-    TryGetInt(ErrorObj, 'code', CodeInt64);
-    ErrorCode := Integer(CodeInt64);
-    TryGetString(ErrorObj, 'message', ErrorMsg);
-    var DataVal := ErrorObj.FindValue('data');
-    if Assigned(DataVal) then
+  { Pending is no longer in the table, so nothing else will ever complete
+    it: every path below must call SetError or SetResult exactly once, even
+    when the message is malformed. }
+  JErr := nil;
+  ResultObj := nil;
+  Malformed := False;
+  try
+    ErrorVal := Msg.FindValue('error');
+    ResultVal := Msg.FindValue('result');
+    if Assigned(ErrorVal) and not (ErrorVal is TJSONNull) then
     begin
-      ErrorData := DataVal.Clone as TJSONValue;
-      JErr := EAcpJsonRpcError.Create(ErrorMsg, ErrorCode, ErrorData);
+      if ErrorVal is TJSONObject then
+      begin
+        ErrorObj := TJSONObject(ErrorVal);
+        ErrorCode := JsonRpcErrorCodeOf(ErrorObj);
+        if not TryGetString(ErrorObj, 'message', ErrorMsg) then
+          ErrorMsg := 'JSON-RPC error ' + IntToStr(ErrorCode);
+        ErrorData := nil;
+        DataVal := ErrorObj.FindValue('data');
+        if Assigned(DataVal) then
+          ErrorData := DataVal.Clone as TJSONValue;
+        JErr := EAcpJsonRpcError.Create(ErrorMsg, ErrorCode, ErrorData);
+      end
+      else
+      begin
+        Malformed := True;
+        JErr := NewMalformedResponseError('"error" is not an object');
+      end;
+    end
+    else if Assigned(ResultVal) then
+    begin
+      if ResultVal is TJSONNull then
+        ResultObj := TJSONObject.Create  { "result": null = empty result }
+      else if ResultVal is TJSONObject then
+        { Re-parse into an independent object to avoid sharing internals. }
+        ResultObj := NewJson(ResultVal.ToJSON)
+      else
+      begin
+        Malformed := True;
+        JErr := NewMalformedResponseError('"result" is not an object');
+      end;
     end
     else
-      JErr := EAcpJsonRpcError.Create(ErrorMsg, ErrorCode, nil);
+    begin
+      { Only reachable with "error": null and no "result". }
+      Malformed := True;
+      JErr := NewMalformedResponseError('neither "result" nor "error"');
+    end;
+  except
+    on E: Exception do
+    begin
+      FreeAndNil(ResultObj);
+      FreeAndNil(JErr);
+      if Assigned(FLogger) then
+        FLogger.Log(llError, 'Malformed response for id ' + Id.AsStr + ': ' +
+          E.ClassName + ': ' + E.Message);
+      Malformed := True;
+      JErr := NewMalformedResponseError('response could not be read');
+    end;
+  end;
 
+  if Assigned(JErr) then
+  begin
+    if Malformed and Assigned(FLogger) then
+      FLogger.Log(llError, JErr.Message + ' (id ' + Id.AsStr + ')');
     Pending.SetError(JErr);
   end
-  else if TryGetObject(Msg, 'result', ResultObj) then
-  begin
-    { Parse the result as a new independent JSON object to avoid sharing internals }
-    var ResultStr := ResultObj.ToJSON;
-    Pending.SetResult(NewJson(ResultStr));
-  end
   else
-  begin
-    { Empty result (null or absent) }
-    Pending.SetResult(TJSONObject.Create);
-  end;
+    Pending.SetResult(ResultObj);
 end;
 
 procedure TAcpJsonRpcPeer.DispatchRequest(const Id: TAcpRpcId; const Method: string; const Params: TJSONObject);
@@ -599,9 +684,12 @@ begin
   except
     on E: Exception do
     begin
-      SendErrorResponse(Id, JSONRPC_INTERNAL_ERROR, E.Message);
+      { The details stay in the local log; the agent only gets a generic
+        message (exception texts can carry local paths and other internals). }
       if Assigned(FLogger) then
-        FLogger.Log(llError, 'Request handler error: ' + E.ClassName + ': ' + E.Message);
+        FLogger.Log(llError, 'Request handler error (' + Method + '): ' +
+          E.ClassName + ': ' + E.Message);
+      SendErrorResponse(Id, JSONRPC_INTERNAL_ERROR, 'Internal error');
     end;
   end;
 end;
@@ -630,6 +718,70 @@ begin
       if Assigned(FLogger) then
         FLogger.Log(llError, 'Notification handler error: ' + E.ClassName + ': ' + E.Message);
     end;
+  end;
+end;
+
+procedure TAcpJsonRpcPeer.DispatchNullIdMessage(const Msg: TJSONObject;
+  HasMethod, HasError: Boolean);
+var
+  ErrorObj: TJSONObject;
+  ErrorMsg: string;
+  Method: string;
+begin
+  if HasMethod then
+  begin
+    { A request with "id": null. Its answer could not be correlated by the
+      agent either, so it is rejected instead of being executed. }
+    TryGetString(Msg, 'method', Method);
+    if Assigned(FLogger) then
+      FLogger.Log(llWarn, 'Rejected request with null id: ' + Method);
+    SendNullIdErrorResponse(JSONRPC_INVALID_REQUEST,
+      'Invalid Request: null id is not supported');
+  end
+  else if HasError then
+  begin
+    { An error response the agent could not correlate with a request (for
+      example a parse error). It is reported, but no pending request is
+      failed: it cannot be told which message it refers to, and it may be
+      about a notification (which has no pending entry). }
+    if Assigned(FLogger) then
+    begin
+      if TryGetObject(Msg, 'error', ErrorObj) then
+      begin
+        if not TryGetString(ErrorObj, 'message', ErrorMsg) then
+          ErrorMsg := '';
+        FLogger.Log(llError, 'Agent sent an error response with null id: code ' +
+          IntToStr(JsonRpcErrorCodeOf(ErrorObj)) + ', message: ' +
+          Copy(ErrorMsg, 1, 200));
+      end
+      else
+        FLogger.Log(llError,
+          'Agent sent an error response with null id and a malformed "error" member');
+    end;
+  end
+  else
+  begin
+    if Assigned(FLogger) then
+      FLogger.Log(llWarn, 'Ignored response with null id and no error');
+  end;
+end;
+
+procedure TAcpJsonRpcPeer.SendNullIdErrorResponse(Code: Integer; const Msg: string);
+var
+  JsonMsg: TJSONObject;
+  ErrObj: TJSONObject;
+begin
+  JsonMsg := TJSONObject.Create;
+  try
+    JsonMsg.AddPair('jsonrpc', '2.0');
+    JsonMsg.AddPair('id', TJSONNull.Create);
+    ErrObj := TJSONObject.Create;
+    JsonMsg.AddPair('error', ErrObj);
+    ErrObj.AddPair('code', TJSONNumber.Create(Code));
+    ErrObj.AddPair('message', Msg);
+    SendJson(JsonMsg);
+  finally
+    JsonMsg.Free;
   end;
 end;
 
