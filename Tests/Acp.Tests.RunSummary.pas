@@ -7,7 +7,10 @@ unit Acp.Tests.RunSummary;
   RUN-01/02 use the injected byte-stream transport. The permission
   decisions come from a stub policy that decides by toolCallId, so these
   tests depend on no permission mode or path logic. RUN-03/04 start
-  Tests\FakeAgent.exe and are skipped when it has not been built. }
+  Tests\FakeAgent.exe and are skipped when it has not been built.
+
+  Every agent uses the recording test logger (Acp.TestLogger); an exception
+  swallowed on an agent thread fails the test. }
 
 interface
 
@@ -17,7 +20,7 @@ uses
   System.SysUtils, System.Classes, System.JSON, System.SyncObjs,
   System.IOUtils, System.Generics.Collections, Acp.TestFramework, Acp.Types,
   Acp.Errors, Acp.JsonUtils, Acp.Permissions, Acp.Session,
-  Acp.ByteStreamTransport, Acp.SessionTestHarness;
+  Acp.ByteStreamTransport, Acp.TestLogger, Acp.SessionTestHarness;
 
 type
   { Allows the tool call whose id is 'tc-allow', denies every other one. }
@@ -192,6 +195,7 @@ begin
       'a normal Stop must not fire OnDisconnected');
     CheckEquals(Ord(aasStopped), Ord(F.Agent.GetState), 'state after Stop');
     FreeAndNil(F.Agent); { closes the audit file }
+    F.Finish;
   finally
     F.Free;
   end;
@@ -244,6 +248,7 @@ begin
 
     F.Agent.Stop;
     FreeAndNil(F.Agent);
+    F.Finish;
   finally
     F.Free;
   end;
@@ -299,9 +304,11 @@ var
   Exe, AuditPath: string;
   Agent: TAcpAgent;
   Audit: TAuditEntries;
+  Log: ITestLogRecorder;
 begin
   Exe := RequireFakeAgent;
-  Agent := TAcpAgent.Create(FakeAgentConfig(Exe, 'normal'), nil);
+  Log := NewTestLogRecorder;
+  Agent := TAcpAgent.Create(FakeAgentConfig(Exe, 'normal'), Log);
   try
     Agent.Start;
     AuditPath := Agent.AuditLog.FilePath;
@@ -309,6 +316,7 @@ begin
   finally
     Agent.Free;
   end;
+  Log.CheckNoUnexpectedErrors('agent error log');
 
   Audit := TAuditEntries.Create(AuditPath);
   try
@@ -329,9 +337,11 @@ var
   Agent: TAcpAgent;
   Raised: Boolean;
   Audit: TAuditEntries;
+  Log: ITestLogRecorder;
 begin
   Exe := RequireFakeAgent;
-  Agent := TAcpAgent.Create(FakeAgentConfig(Exe, 'crash'), nil);
+  Log := NewTestLogRecorder;
+  Agent := TAcpAgent.Create(FakeAgentConfig(Exe, 'crash'), Log);
   try
     { --mode=crash exits with code 42 when it receives initialize. }
     Raised := False;
@@ -348,6 +358,8 @@ begin
   finally
     Agent.Free;
   end;
+  { The crash is a disconnect (logged at llInfo), not a swallowed exception. }
+  Log.CheckNoUnexpectedErrors('agent error log');
 
   Audit := TAuditEntries.Create(AuditPath);
   try

@@ -115,6 +115,10 @@ type
     function GetSession(const SessionId: string): TAcpSession;
     property InitializeResult: TAcpInitializeResult read FInitializeResult;
     function ProcessId: DWORD;
+    { Fired once, on the JSON-RPC reader thread, when the transport to the
+      agent breaks unexpectedly; a normal Stop does not fire it. Do not call
+      Stop or Free from it (Stop would wait for this very thread): hand the
+      work to another thread. }
     property OnDisconnected: TThreadProcedure read FOnDisconnected write FOnDisconnected;
     property OnRawMessage: TAcpRawMessageEvent read FOnRawMessage write FOnRawMessage;
     property PermissionPolicy: IAcpPermissionPolicy read FPermissionPolicy write FPermissionPolicy;
@@ -592,7 +596,11 @@ begin
     finally
       FSessionsLock.Leave;
     end;
-    { The peer threads have been joined above, so the counters are final. }
+    { The peer threads have been joined above, so nothing they do is missing
+      here. The counters cover the calls that ended before this point; a
+      Prompt or NewSession on another thread that Stop has just failed may
+      still count its error after the summary is written (TAcpAgent methods
+      must not run concurrently with Stop). }
     FAuditLog.WriteRunSummary(SessionCount, FAllowCount, FDenyCount,
       FTimeoutCount, FCancelCount, FErrorCount, ExitStatus, ForceKilled);
     { Apply retention }
