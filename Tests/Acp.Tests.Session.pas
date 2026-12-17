@@ -594,6 +594,8 @@ begin
       end, 3000), 'the OnEvent exception was not reported through the agent logger');
     Check(F.Log.CountContaining('deliberate callback failure') >= 1,
       'the logged line carries the exception message');
+    Check(F.Log.CountContaining('Exception: deliberate callback failure') >= 1,
+      'the logged line names the exception class');
     F.Finish;
   finally
     F.Free;
