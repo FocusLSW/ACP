@@ -1,0 +1,1030 @@
+{
+ "_comment": "Shared by selftest/check_kit.py (Python, executes the PowerShell functions with a small interpreter) and selftest/Test-AcpKitLogic.ps1 (real PowerShell). Keep both harnesses in step when a case is added.",
+ "plan_cases": [
+  {
+   "name": "default selection",
+   "suites": [
+    "default",
+    "pending-fix",
+    "fs-ntfs"
+   ],
+   "expect": [
+    {
+     "Name": "default",
+     "Suites": [
+      "default"
+     ],
+     "RunnerStrict": true
+    },
+    {
+     "Name": "pending-fix",
+     "Suites": [
+      "pending-fix"
+     ],
+     "RunnerStrict": false
+    },
+    {
+     "Name": "other",
+     "Suites": [
+      "fs-ntfs"
+     ],
+     "RunnerStrict": false
+    }
+   ]
+  },
+  {
+   "name": "all expands without real-agent",
+   "suites": [
+    "all"
+   ],
+   "expect": [
+    {
+     "Name": "default",
+     "Suites": [
+      "default"
+     ],
+     "RunnerStrict": true
+    },
+    {
+     "Name": "pending-fix",
+     "Suites": [
+      "pending-fix"
+     ],
+     "RunnerStrict": false
+    },
+    {
+     "Name": "other",
+     "Suites": [
+      "fs-ntfs",
+      "stress",
+      "soak"
+     ],
+     "RunnerStrict": false
+    }
+   ]
+  },
+  {
+   "name": "pending-fix only",
+   "suites": [
+    "pending-fix"
+   ],
+   "expect": [
+    {
+     "Name": "pending-fix",
+     "Suites": [
+      "pending-fix"
+     ],
+     "RunnerStrict": false
+    }
+   ]
+  },
+  {
+   "name": "other suites only, case and duplicates",
+   "suites": [
+    " Stress",
+    "real-agent",
+    "stress"
+   ],
+   "expect": [
+    {
+     "Name": "other",
+     "Suites": [
+      "stress",
+      "real-agent"
+     ],
+     "RunnerStrict": false
+    }
+   ]
+  },
+  {
+   "name": "default only",
+   "suites": [
+    "default"
+   ],
+   "expect": [
+    {
+     "Name": "default",
+     "Suites": [
+      "default"
+     ],
+     "RunnerStrict": true
+    }
+   ]
+  }
+ ],
+ "args_cases": [
+  {
+   "name": "default run gets --strict and --data-dir",
+   "run": {
+    "Name": "default",
+    "Suites": [
+     "default"
+    ],
+    "RunnerStrict": true
+   },
+   "json": "C:\\out\\raw\\runs\\default\\test-report.json",
+   "junit": "C:\\out\\raw\\runs\\default\\junit.xml",
+   "data_dir": "C:\\repo\\Tests\\",
+   "expect": "\"--suite=default\" --isolate \"--json=C:\\out\\raw\\runs\\default\\test-report.json\" \"--junit=C:\\out\\raw\\runs\\default\\junit.xml\" \"--data-dir=C:\\repo\\Tests\" --strict"
+  },
+  {
+   "name": "pending-fix run has no --strict",
+   "run": {
+    "Name": "pending-fix",
+    "Suites": [
+     "pending-fix"
+    ],
+    "RunnerStrict": false
+   },
+   "json": "r.json",
+   "junit": "j.xml",
+   "data_dir": "D:\\src\\acp\\Tests",
+   "expect": "\"--suite=pending-fix\" --isolate \"--json=r.json\" \"--junit=j.xml\" \"--data-dir=D:\\src\\acp\\Tests\""
+  },
+  {
+   "name": "other suites are joined",
+   "run": {
+    "Name": "other",
+    "Suites": [
+     "fs-ntfs",
+     "stress"
+    ],
+    "RunnerStrict": false
+   },
+   "json": "r.json",
+   "junit": "j.xml",
+   "data_dir": "T",
+   "expect": "\"--suite=fs-ntfs,stress\" --isolate \"--json=r.json\" \"--junit=j.xml\" \"--data-dir=T\""
+  }
+ ],
+ "attribution_cases": [
+  {
+   "file": "AcpTestSuite.test-FA2-S01_MemoryManager_EventLog.txt",
+   "expect": {
+    "Program": "AcpTestSuite",
+    "Kind": "test",
+    "TestId": "FA2-S01"
+   }
+  },
+  {
+   "file": "AcpTestSuite.test-RUNNER-STRAY_MemoryManager_EventLog.txt",
+   "expect": {
+    "Program": "AcpTestSuite",
+    "Kind": "test",
+    "TestId": "RUNNER-STRAY"
+   }
+  },
+  {
+   "file": "acptestsuite.before-run_MemoryManager_EventLog.txt",
+   "expect": {
+    "Program": "acptestsuite",
+    "Kind": "before-run",
+    "TestId": ""
+   }
+  },
+  {
+   "file": "AcpTestSuite_MemoryManager_EventLog.txt",
+   "expect": {
+    "Program": "AcpTestSuite",
+    "Kind": "process",
+    "TestId": ""
+   }
+  },
+  {
+   "file": "FakeAgentV2_MemoryManager_EventLog.txt",
+   "expect": {
+    "Program": "FakeAgentV2",
+    "Kind": "process",
+    "TestId": ""
+   }
+  },
+  {
+   "file": "notes.txt",
+   "expect": null
+  }
+ ],
+ "verdict_cases": [
+  {
+   "name": "typical three runs: pending-fix FAIL listed, nothing blocks",
+   "runs": [
+    {
+     "name": "default",
+     "suites": [
+      "default"
+     ],
+     "runner_strict": true,
+     "runner_exit": 0,
+     "tests": [
+      [
+       "T1",
+       "default",
+       "PASS"
+      ]
+     ]
+    },
+    {
+     "name": "pending-fix",
+     "suites": [
+      "pending-fix"
+     ],
+     "runner_strict": false,
+     "runner_exit": 0,
+     "tests": [
+      [
+       "P1",
+       "pending-fix",
+       "FAIL"
+      ]
+     ]
+    },
+    {
+     "name": "other",
+     "suites": [
+      "fs-ntfs"
+     ],
+     "runner_strict": false,
+     "runner_exit": 0,
+     "tests": [
+      [
+       "N1",
+       "fs-ntfs",
+       "PASS"
+      ]
+     ]
+    }
+   ],
+   "expect": {
+    "exit": 0,
+    "blocking": [],
+    "consistent": [
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "name": "pending-fix FAIL does not block by default",
+   "runs": [
+    {
+     "name": "default",
+     "suites": [
+      "default"
+     ],
+     "runner_strict": true,
+     "runner_exit": 0,
+     "tests": [
+      [
+       "T1",
+       "default",
+       "PASS"
+      ]
+     ]
+    },
+    {
+     "name": "pending-fix",
+     "suites": [
+      "pending-fix"
+     ],
+     "runner_strict": false,
+     "runner_exit": 0,
+     "tests": [
+      [
+       "P1",
+       "pending-fix",
+       "FAIL"
+      ]
+     ]
+    }
+   ],
+   "expect": {
+    "exit": 0,
+    "blocking": [],
+    "consistent": [
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "name": "pending-fix FAIL blocks with -StrictPending",
+   "strict_pending": true,
+   "runs": [
+    {
+     "name": "default",
+     "suites": [
+      "default"
+     ],
+     "runner_strict": true,
+     "runner_exit": 0,
+     "tests": [
+      [
+       "T1",
+       "default",
+       "PASS"
+      ]
+     ]
+    },
+    {
+     "name": "pending-fix",
+     "suites": [
+      "pending-fix"
+     ],
+     "runner_strict": false,
+     "runner_exit": 0,
+     "tests": [
+      [
+       "P1",
+       "pending-fix",
+       "FAIL"
+      ]
+     ]
+    }
+   ],
+   "expect": {
+    "exit": 1,
+    "blocking": [],
+    "consistent": [
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "name": "pending-fix SKIP blocks with -StrictPending",
+   "strict_pending": true,
+   "runs": [
+    {
+     "name": "pending-fix",
+     "suites": [
+      "pending-fix"
+     ],
+     "runner_strict": false,
+     "runner_exit": 0,
+     "tests": [
+      [
+       "P1",
+       "pending-fix",
+       "SKIP"
+      ]
+     ]
+    }
+   ],
+   "expect": {
+    "exit": 1,
+    "blocking": [],
+    "consistent": [
+     true
+    ]
+   }
+  },
+  {
+   "name": "-Strict alone does not block pending-fix FAIL",
+   "strict": true,
+   "runs": [
+    {
+     "name": "default",
+     "suites": [
+      "default"
+     ],
+     "runner_strict": true,
+     "runner_exit": 0,
+     "tests": [
+      [
+       "T1",
+       "default",
+       "PASS"
+      ]
+     ]
+    },
+    {
+     "name": "pending-fix",
+     "suites": [
+      "pending-fix"
+     ],
+     "runner_strict": false,
+     "runner_exit": 0,
+     "tests": [
+      [
+       "P1",
+       "pending-fix",
+       "FAIL"
+      ]
+     ]
+    }
+   ],
+   "expect": {
+    "exit": 0,
+    "blocking": [],
+    "consistent": [
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "name": "default SKIP always blocks",
+   "runs": [
+    {
+     "name": "default",
+     "suites": [
+      "default"
+     ],
+     "runner_strict": true,
+     "runner_exit": 1,
+     "tests": [
+      [
+       "T1",
+       "default",
+       "SKIP"
+      ]
+     ]
+    }
+   ],
+   "expect": {
+    "exit": 1,
+    "blocking": [],
+    "consistent": [
+     true
+    ]
+   }
+  },
+  {
+   "name": "default FAIL blocks",
+   "runs": [
+    {
+     "name": "default",
+     "suites": [
+      "default"
+     ],
+     "runner_strict": true,
+     "runner_exit": 1,
+     "tests": [
+      [
+       "T1",
+       "default",
+       "FAIL"
+      ],
+      [
+       "T2",
+       "default",
+       "PASS"
+      ]
+     ]
+    }
+   ],
+   "expect": {
+    "exit": 1,
+    "blocking": [
+     "T1"
+    ],
+    "consistent": [
+     true
+    ]
+   }
+  },
+  {
+   "name": "fs-ntfs SKIP does not block without -Strict",
+   "runs": [
+    {
+     "name": "other",
+     "suites": [
+      "fs-ntfs"
+     ],
+     "runner_strict": false,
+     "runner_exit": 0,
+     "tests": [
+      [
+       "N1",
+       "fs-ntfs",
+       "SKIP"
+      ]
+     ]
+    }
+   ],
+   "expect": {
+    "exit": 0,
+    "blocking": [],
+    "consistent": [
+     true
+    ]
+   }
+  },
+  {
+   "name": "fs-ntfs SKIP blocks with -Strict",
+   "strict": true,
+   "runs": [
+    {
+     "name": "other",
+     "suites": [
+      "fs-ntfs"
+     ],
+     "runner_strict": false,
+     "runner_exit": 0,
+     "tests": [
+      [
+       "N1",
+       "fs-ntfs",
+       "SKIP"
+      ]
+     ]
+    }
+   ],
+   "expect": {
+    "exit": 1,
+    "blocking": [],
+    "consistent": [
+     true
+    ]
+   }
+  },
+  {
+   "name": "fs-ntfs FAIL blocks",
+   "runs": [
+    {
+     "name": "other",
+     "suites": [
+      "fs-ntfs"
+     ],
+     "runner_strict": false,
+     "runner_exit": 1,
+     "tests": [
+      [
+       "N1",
+       "fs-ntfs",
+       "FAIL"
+      ]
+     ]
+    }
+   ],
+   "expect": {
+    "exit": 1,
+    "blocking": [
+     "N1"
+    ],
+    "consistent": [
+     true
+    ]
+   }
+  },
+  {
+   "name": "strict default run: runner 0 despite a SKIP is inconsistent",
+   "runs": [
+    {
+     "name": "default",
+     "suites": [
+      "default"
+     ],
+     "runner_strict": true,
+     "runner_exit": 0,
+     "tests": [
+      [
+       "T1",
+       "default",
+       "SKIP"
+      ]
+     ]
+    }
+   ],
+   "expect": {
+    "exit": 1,
+    "blocking": [],
+    "consistent": [
+     false
+    ]
+   }
+  },
+  {
+   "name": "non-strict pending-fix run: runner 1 for a pending FAIL is inconsistent",
+   "runs": [
+    {
+     "name": "pending-fix",
+     "suites": [
+      "pending-fix"
+     ],
+     "runner_strict": false,
+     "runner_exit": 1,
+     "tests": [
+      [
+       "P1",
+       "pending-fix",
+       "FAIL"
+      ]
+     ]
+    }
+   ],
+   "expect": {
+    "exit": 1,
+    "blocking": [],
+    "consistent": [
+     false
+    ]
+   }
+  },
+  {
+   "name": "runner 0 despite a default FAIL is inconsistent",
+   "runs": [
+    {
+     "name": "default",
+     "suites": [
+      "default"
+     ],
+     "runner_strict": true,
+     "runner_exit": 0,
+     "tests": [
+      [
+       "T1",
+       "default",
+       "FAIL"
+      ]
+     ]
+    }
+   ],
+   "expect": {
+    "exit": 1,
+    "blocking": [
+     "T1"
+    ],
+    "consistent": [
+     false
+    ]
+   }
+  },
+  {
+   "name": "runner self-error 2",
+   "runs": [
+    {
+     "name": "default",
+     "suites": [
+      "default"
+     ],
+     "runner_strict": true,
+     "runner_exit": 2,
+     "tests": [
+      [
+       "T1",
+       "default",
+       "PASS"
+      ]
+     ]
+    }
+   ],
+   "expect": {
+    "exit": 1,
+    "blocking": [],
+    "consistent": [
+     null
+    ]
+   }
+  },
+  {
+   "name": "runner timed out",
+   "runs": [
+    {
+     "name": "default",
+     "suites": [
+      "default"
+     ],
+     "runner_strict": true,
+     "runner_exit": null,
+     "tests": [
+      [
+       "T1",
+       "default",
+       "PASS"
+      ]
+     ],
+     "timed_out": true
+    }
+   ],
+   "expect": {
+    "exit": 1,
+    "blocking": [],
+    "consistent": [
+     null
+    ]
+   }
+  },
+  {
+   "name": "run not started",
+   "runs": [
+    {
+     "name": "default",
+     "suites": [
+      "default"
+     ],
+     "runner_strict": true,
+     "runner_exit": null,
+     "tests": [],
+     "started": false,
+     "not_run_reason": "AcpTestSuite.exe was not built"
+    }
+   ],
+   "expect": {
+    "exit": 1,
+    "blocking": [],
+    "consistent": [
+     null
+    ]
+   }
+  },
+  {
+   "name": "run not started, no reason recorded, stale report present",
+   "runs": [
+    {
+     "name": "default",
+     "suites": [
+      "default"
+     ],
+     "runner_strict": true,
+     "runner_exit": null,
+     "tests": [
+      [
+       "T1",
+       "default",
+       "PASS"
+      ]
+     ],
+     "started": false
+    }
+   ],
+   "expect": {
+    "exit": 1,
+    "blocking": [],
+    "consistent": [
+     null
+    ]
+   }
+  },
+  {
+   "name": "invalid report",
+   "runs": [
+    {
+     "name": "default",
+     "suites": [
+      "default"
+     ],
+     "runner_strict": true,
+     "runner_exit": 0,
+     "tests": [],
+     "report_valid": false
+    }
+   ],
+   "expect": {
+    "exit": 1,
+    "blocking": [],
+    "consistent": [
+     null
+    ]
+   }
+  },
+  {
+   "name": "test of an unexpected suite in a run",
+   "runs": [
+    {
+     "name": "default",
+     "suites": [
+      "default"
+     ],
+     "runner_strict": true,
+     "runner_exit": 0,
+     "tests": [
+      [
+       "T1",
+       "default",
+       "PASS"
+      ],
+      [
+       "X1",
+       "stress",
+       "PASS"
+      ]
+     ]
+    }
+   ],
+   "expect": {
+    "exit": 1,
+    "blocking": [],
+    "consistent": [
+     true
+    ]
+   }
+  },
+  {
+   "name": "FastMM log makes an all-PASS run fail",
+   "fastmm": 1,
+   "runs": [
+    {
+     "name": "default",
+     "suites": [
+      "default"
+     ],
+     "runner_strict": true,
+     "runner_exit": 0,
+     "tests": [
+      [
+       "T1",
+       "default",
+       "PASS"
+      ]
+     ]
+    }
+   ],
+   "expect": {
+    "exit": 1,
+    "blocking": [],
+    "consistent": [
+     true
+    ]
+   }
+  },
+  {
+   "name": "build failure alone",
+   "build_ok": false,
+   "runs": [
+    {
+     "name": "default",
+     "suites": [
+      "default"
+     ],
+     "runner_strict": true,
+     "runner_exit": 0,
+     "tests": [
+      [
+       "T1",
+       "default",
+       "PASS"
+      ]
+     ]
+    }
+   ],
+   "expect": {
+    "exit": 1,
+    "blocking": [],
+    "consistent": [
+     true
+    ]
+   }
+  },
+  {
+   "name": "no runs at all",
+   "runs": [],
+   "expect": {
+    "exit": 1,
+    "blocking": [],
+    "consistent": []
+   }
+  },
+  {
+   "name": "pending-fix PASS is listed, not blocking",
+   "runs": [
+    {
+     "name": "pending-fix",
+     "suites": [
+      "pending-fix"
+     ],
+     "runner_strict": false,
+     "runner_exit": 0,
+     "tests": [
+      [
+       "P1",
+       "pending-fix",
+       "PASS"
+      ]
+     ]
+    }
+   ],
+   "expect": {
+    "exit": 0,
+    "blocking": [],
+    "consistent": [
+     true
+    ],
+    "pending_passes": [
+     "P1"
+    ]
+   }
+  }
+ ],
+ "sanitize_cases": [
+  {
+   "name": "temp folder inside the profile",
+   "rules": [
+    {
+     "Literal": "C:\\Users\\bob\\AppData\\Local\\Temp",
+     "Token": "%TEMP%"
+    },
+    {
+     "Literal": "C:\\Users\\bob",
+     "Token": "%USERPROFILE%"
+    }
+   ],
+   "user": "bob",
+   "computer": "WS-BOB",
+   "text": "failed in C:\\Users\\bob\\AppData\\Local\\Temp\\acp-1\\x.json",
+   "expect": "failed in %TEMP%\\acp-1\\x.json"
+  },
+  {
+   "name": "JSON-escaped path",
+   "rules": [
+    {
+     "Literal": "C:\\Users\\bob\\AppData\\Local\\Temp",
+     "Token": "%TEMP%"
+    },
+    {
+     "Literal": "C:\\Users\\bob",
+     "Token": "%USERPROFILE%"
+    }
+   ],
+   "user": "bob",
+   "computer": "WS-BOB",
+   "text": "{\"message\":\"C:\\\\Users\\\\bob\\\\AppData\\\\Local\\\\Temp\\\\a\"}",
+   "expect": "{\"message\":\"%TEMP%\\\\a\"}"
+  },
+  {
+   "name": "forward slashes, other case",
+   "rules": [
+    {
+     "Literal": "C:\\Users\\bob\\AppData\\Local\\Temp",
+     "Token": "%TEMP%"
+    },
+    {
+     "Literal": "C:\\Users\\bob",
+     "Token": "%USERPROFILE%"
+    }
+   ],
+   "user": "bob",
+   "computer": "WS-BOB",
+   "text": "c:/users/BOB/src",
+   "expect": "%USERPROFILE%/src"
+  },
+  {
+   "name": "user name segment outside the profile",
+   "rules": [
+    {
+     "Literal": "C:\\Users\\bob\\AppData\\Local\\Temp",
+     "Token": "%TEMP%"
+    },
+    {
+     "Literal": "C:\\Users\\bob",
+     "Token": "%USERPROFILE%"
+    }
+   ],
+   "user": "bob",
+   "computer": "WS-BOB",
+   "text": "D:\\data\\bob\\logs and bobcat",
+   "expect": "D:\\data\\%USERNAME%\\logs and bobcat"
+  },
+  {
+   "name": "JSON-escaped user name segment",
+   "rules": [
+    {
+     "Literal": "C:\\Users\\bob\\AppData\\Local\\Temp",
+     "Token": "%TEMP%"
+    },
+    {
+     "Literal": "C:\\Users\\bob",
+     "Token": "%USERPROFILE%"
+    }
+   ],
+   "user": "bob",
+   "computer": "WS-BOB",
+   "text": "\"D:\\\\home\\\\bob\\\\x\"",
+   "expect": "\"D:\\\\home\\\\%USERNAME%\\\\x\""
+  },
+  {
+   "name": "computer name",
+   "rules": [
+    {
+     "Literal": "C:\\Users\\bob\\AppData\\Local\\Temp",
+     "Token": "%TEMP%"
+    },
+    {
+     "Literal": "C:\\Users\\bob",
+     "Token": "%USERPROFILE%"
+    }
+   ],
+   "user": "bob",
+   "computer": "WS-BOB",
+   "text": "host WS-BOB said",
+   "expect": "host %COMPUTERNAME% said"
+  },
+  {
+   "name": "nothing to replace",
+   "rules": [
+    {
+     "Literal": "C:\\Users\\bob\\AppData\\Local\\Temp",
+     "Token": "%TEMP%"
+    },
+    {
+     "Literal": "C:\\Users\\bob",
+     "Token": "%USERPROFILE%"
+    }
+   ],
+   "user": "bob",
+   "computer": "WS-BOB",
+   "text": "plain text",
+   "expect": "plain text"
+  }
+ ]
+}
