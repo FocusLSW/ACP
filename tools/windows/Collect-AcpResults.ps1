@@ -8,9 +8,10 @@
 
     One run directory:
         .\Collect-AcpResults.ps1 -RunDir ..\..\validation-out\20261214-101500
-      copies FastMM event logs and small text artifacts from bin\ and work\ into
-      results\ again (useful after re-running AcpTestSuite.exe by hand in bin\),
-      then rewrites SUMMARY.md and run-summary.json.
+      rewrites the path-sanitised copies in results\runs\<run>\ from
+      raw\runs\<run>\ (for example after the sanitising rules changed), then
+      rewrites SUMMARY.md and run-summary.json. It does not run tests; FastMM
+      logs left in bin\ by a manual run are reported, not attributed.
 
     Several run directories (comma-separated or repeated):
         .\Collect-AcpResults.ps1 -RunDir out\a,out\b -MergedOutDir out\merged
@@ -24,16 +25,20 @@
     One or more run output folders produced by Invoke-AcpValidation.ps1.
 .PARAMETER MergedOutDir
     Where to write the merged summary (default: <parent of first run>\merged-<timestamp>).
+.PARAMETER StrictPending
+    Re-evaluate as if -StrictPending had been used. Default: the value
+    recorded in results\test-plan.json.
 .PARAMETER Strict
     Re-evaluate as if -Strict had been used. Default: the value recorded in
-    results\test-run.json.
+    results\test-plan.json.
 .PARAMETER NoCopy
-    Do not copy artifacts from bin\ and work\ again; only rebuild the summaries.
+    Do not rewrite the sanitised copies; only rebuild the summaries.
 #>
 [CmdletBinding(PositionalBinding = $false)]
 param(
     [string[]]$RunDir = @(),
     [string]$MergedOutDir = '',
+    [switch]$StrictPending,
     [switch]$Strict,
     [switch]$NoCopy,
     [Parameter(ValueFromRemainingArguments = $true)]
@@ -54,24 +59,34 @@ try {
             if (-not $t) { continue }
             $full = Resolve-AcpFullPath $t
             if (-not [System.IO.Directory]::Exists($full)) { throw (New-Object System.ApplicationException('run directory not found: ' + (ConvertTo-AcpSafePath $full))) }
-            if (-not [System.IO.File]::Exists((Join-AcpPath $full 'environment.json')) -and -not [System.IO.Directory]::Exists((Join-AcpPath $full 'results'))) {
-                throw (New-Object System.ApplicationException('not a validation run directory (no environment.json or results\): ' + (ConvertTo-AcpSafePath $full)))
+            if (-not [System.IO.File]::Exists((Join-AcpPath $full 'results' 'test-plan.json'))) {
+                throw (New-Object System.ApplicationException('not a validation run directory of this kit version (no results\test-plan.json): ' + (ConvertTo-AcpSafePath $full)))
             }
             $dirs.Add($full)
         }
     }
     if ($dirs.Count -eq 0) { throw (New-Object System.ApplicationException('give at least one -RunDir')) }
 
+    $strictPendingOverride = $null
+    if ($StrictPending) { $strictPendingOverride = $true }
     $strictOverride = $null
     if ($Strict) { $strictOverride = $true }
 
     $worst = 0
     foreach ($d in $dirs) {
         if (-not $NoCopy) {
-            $notes = Copy-AcpRunArtifacts -RunDir $d
-            foreach ($n in @($notes)) { if ($n) { Write-Host ('WARN ' + $n) -ForegroundColor Yellow } }
+            $plan = Read-AcpJsonFile (Join-AcpPath $d 'results' 'test-plan.json')
+            foreach ($pr in @(Get-AcpProp $plan 'runs' @())) {
+                $name = [string](Get-AcpProp $pr 'name' '')
+                if ($name) { [void](Update-AcpSanitizedRun -RunDir $d -RunName $name) }
+            }
         }
-        $v = New-AcpRunSummary -RunDir $d -StrictOverride $strictOverride
+        $bin = Join-AcpPath $d 'bin'
+        if ([System.IO.Directory]::Exists($bin)) {
+            $stray = @([System.IO.Directory]::GetFiles($bin, '*_MemoryManager_EventLog.txt', [System.IO.SearchOption]::AllDirectories))
+            if ($stray.Count -gt 0) { Write-Host ('WARN ' + $stray.Count + ' FastMM log(s) in bin\ are not part of any kit run (manual run?) and are not counted') -ForegroundColor Yellow }
+        }
+        $v = New-AcpRunSummary -RunDir $d -StrictPendingOverride $strictPendingOverride -StrictOverride $strictOverride
         Write-Host ((ConvertTo-AcpSafePath $d) + ' -> SUMMARY.md, verdict ' + $v.ExitCode)
         if ($v.ExitCode -gt $worst) { $worst = $v.ExitCode }
     }
@@ -86,8 +101,8 @@ try {
         Write-Host ('merged summary: ' + (ConvertTo-AcpSafePath (Join-AcpPath $mergedFull 'MERGED_SUMMARY.md')))
         if ($m -gt $worst) { $worst = $m }
     }
-    Write-Host 'Result folders may contain audit logs, transcripts and local paths. Review them before sharing.' -ForegroundColor Yellow
-    Write-Host '结果目录中的审计日志、转录和 stderr 可能含本机路径，分享前请先检查。' -ForegroundColor Yellow
+    Write-Host 'raw\ holds unmodified files with local paths: do not share it. Review results\ before sharing.' -ForegroundColor Yellow
+    Write-Host 'raw\ 含本机路径，不要分享；分享 results\ 前请先检查。' -ForegroundColor Yellow
     $exitCode = $worst
 } catch [System.ApplicationException] {
     Write-Host ('ERROR ' + $_.Exception.Message) -ForegroundColor Red

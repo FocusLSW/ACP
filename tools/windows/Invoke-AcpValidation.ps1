@@ -8,22 +8,33 @@
     Works with Windows PowerShell 5.1 and PowerShell 7. Run it on the owner's
     Windows machine (or by an authorised local agent). It never uploads anything.
 
+    The tests run in separate AcpTestSuite.exe invocations (Get-AcpRunPlan):
+    the default suite with --strict, the pending-fix suite without it, and all
+    other requested suites together without it. Every invocation gets
+    --isolate and --data-dir=<repo>\Tests.
+
     Exit codes:
-      0  every project compiled and there is no blocking FAIL
-      1  a compile failure, a blocking test FAIL, a FastMM report, a missing or
-         invalid test report, or a runner exit code that contradicts its report
+      0  every project compiled and nothing blocks
+      1  a compile failure, a FAIL outside pending-fix, a SKIP in the default
+         suite, a FastMM report, a missing or invalid test report, a runner
+         exit code that contradicts its report; with -StrictPending also a
+         pending-fix FAIL or SKIP; with -Strict also a SKIP in the other suites
       2  the kit itself could not run (bad parameter, Delphi not found, the test
-         program does not implement the CONTRACT command line, internal error)
+         program does not implement the CONTRACT command line, the kit's own
+         self-test failed, internal error)
 
 .PARAMETER Configuration
     Debug (default) or FullDebug (FastMM4 FullDebugMode; needs -FastMM4Dir).
 .PARAMETER Platform
     Win64 (default) or Win32.
 .PARAMETER Suites
-    Comma-separated suite names passed to AcpTestSuite.exe --suite=.
-    Default: default,pending-fix,fs-ntfs
+    Comma-separated suite names. Default: default,pending-fix,fs-ntfs.
+    'all' = default,pending-fix,fs-ntfs,stress,soak.
+.PARAMETER StrictPending
+    A FAIL or SKIP in the pending-fix suite also blocks (exit code 1).
 .PARAMETER Strict
-    Pass --strict to the runner; SKIP and pending-fix FAIL then fail the run.
+    A SKIP in fs-ntfs, stress, soak or real-agent also blocks. (A SKIP in the
+    default suite always blocks; pending-fix is controlled by -StrictPending.)
 .PARAMETER OutDir
     Output folder. Default: <repo>\validation-out\<yyyyMMdd-HHmmss>
 .PARAMETER FastMM4Dir
@@ -35,12 +46,15 @@
     Add the 'stress' suite.
 .PARAMETER IncludeRealAgent
     Add the 'real-agent' suite. Talks to a real agent and may cost API money.
-.PARAMETER CreateMissingRes
-    If a .dpr uses {$R *.res} and the .res is missing (the repository ignores
-    *.res), write an empty 32-byte resource file next to it before compiling.
-    The file is untracked and ignored by git.
+.PARAMETER NoResPlaceholder
+    By default, when a .dpr uses {$R *.res} and the .res is missing (the
+    repository ignores *.res), the kit writes an empty 32-byte resource file
+    next to it for the compile and deletes it afterwards. With this switch the
+    kit does not, and such projects fail to compile.
+.PARAMETER SkipKitSelfTest
+    Do not run selftest\Test-AcpKitLogic.ps1 before starting.
 .PARAMETER TestTimeoutMinutes
-    Hard limit for the whole AcpTestSuite.exe run (default 90).
+    Hard limit for each AcpTestSuite.exe invocation (default 90).
 .PARAMETER BuildTimeoutMinutes
     Hard limit per dcc invocation (default 15).
 #>
@@ -49,13 +63,15 @@ param(
     [string]$Configuration = 'Debug',
     [string]$Platform = 'Win64',
     [string]$Suites = 'default,pending-fix,fs-ntfs',
+    [switch]$StrictPending,
     [switch]$Strict,
     [string]$OutDir = '',
     [string]$FastMM4Dir = '',
     [switch]$SkipBuild,
     [switch]$IncludeStress,
     [switch]$IncludeRealAgent,
-    [switch]$CreateMissingRes,
+    [switch]$NoResPlaceholder,
+    [switch]$SkipKitSelfTest,
     [string]$TestTimeoutMinutes = '90',
     [string]$BuildTimeoutMinutes = '15',
     [Parameter(ValueFromRemainingArguments = $true)]
@@ -202,7 +218,7 @@ function Get-FastMMOptions {
 }
 
 function Get-EnvironmentRecord {
-    param($Delphi, [string]$DccVersionLine, [string]$RepoRoot, [string]$OutRoot, $FastMM, [string]$Config, [string]$Plat, [string[]]$DccFlags, [string]$SuiteText, [bool]$StrictMode, $Symlink)
+    param($Delphi, [string]$DccVersionLine, [string]$RepoRoot, [string]$OutRoot, $FastMM, [string]$Config, [string]$Plat, [string[]]$DccFlags, [string]$SuiteText, [bool]$StrictPendingMode, [bool]$StrictMode, $Symlink)
     $os = $null; $cpu = $null; $memGb = $null
     try { $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop } catch { }
     try { $cpu = @(Get-CimInstance -ClassName Win32_Processor -ErrorAction Stop)[0] } catch { }
@@ -235,7 +251,7 @@ function Get-EnvironmentRecord {
                 branch = $branch.StdOut.Trim()
                 clean = ($status.ExitCode -eq 0 -and $entries.Count -eq 0)
                 changed_entries = $entries.Count
-                note = 'validation-out/ is excluded from the clean check; untracked *.res created by -CreateMissingRes are ignored by .gitignore'
+                note = 'validation-out/ is excluded from the clean check; the temporary *.res placeholders are removed after the build'
             }
         }
     }
@@ -256,7 +272,6 @@ function Get-EnvironmentRecord {
         schema = 'acp-validation-environment/1'
         kit_version = (Get-AcpKitVersion)
         timestamp_utc = [DateTime]::UtcNow.ToString('o')
-        utc_offset = [TimeZoneInfo]::Local.GetUtcOffset([DateTime]::Now).ToString()
         os = [ordered]@{
             caption = (Get-AcpProp $os 'Caption' $null)
             version = (Get-AcpProp $os 'Version' $null)
@@ -290,7 +305,7 @@ function Get-EnvironmentRecord {
             platform = $Plat
             dcc_flags = @($DccFlags | ForEach-Object { ConvertTo-AcpSafeText -Text $_ })
         }
-        tests = [ordered]@{ suites = $SuiteText; strict = $StrictMode }
+        tests = [ordered]@{ suites = $SuiteText; strict_pending = $StrictPendingMode; strict = $StrictMode }
         repo_root = ConvertTo-AcpSafePath $RepoRoot
         out_dir = ConvertTo-AcpSafePath $OutRoot
     }
@@ -310,8 +325,8 @@ function Get-ProjectList {
         @{ Rel = 'Tests\FakeAgent.dpr';       Role = 'test-support'; Optional = $false; ExeDir = 'Tests' },
         @{ Rel = 'Tests\FakeAgentV2.dpr';     Role = 'test-support'; Optional = $true;  ExeDir = 'Tests' },
         @{ Rel = 'AcpTestSuite.dpr';          Role = 'test-runner';  Optional = $false; ExeDir = '' },
-        @{ Rel = 'Test12Only.dpr';            Role = 'test';         Optional = $false; ExeDir = '' },
-        @{ Rel = 'Tests\IdleTimeoutTest.dpr'; Role = 'test';         Optional = $true;  ExeDir = 'Tests' }
+        @{ Rel = 'Test12Only.dpr';            Role = 'compile-only'; Optional = $false; ExeDir = '' },
+        @{ Rel = 'Tests\IdleTimeoutTest.dpr'; Role = 'compile-only'; Optional = $true;  ExeDir = 'Tests' }
     )
     foreach ($r in $required) {
         $full = Join-AcpPath $RepoRoot $r.Rel
@@ -373,12 +388,12 @@ function Invoke-Build {
         if ([System.IO.File]::Exists($exePath)) { Remove-Item -LiteralPath $exePath -Force }
 
         $missingRes = Test-MissingRes -DprPath $dpr
-        $createdRes = $false
+        $placeholder = $null
         if ($missingRes -and $MakeRes) {
             Write-EmptyRes -Path $missingRes
-            $createdRes = $true
+            $placeholder = $missingRes
             $missingRes = $null
-            Write-Kit ('created empty resource file for ' + $p.Rel) 'WARN'
+            Write-Kit ('temporary empty resource file for ' + $p.Rel + ' (removed after the compile)') 'WARN'
         }
 
         $argList = New-Object System.Collections.Generic.List[string]
@@ -389,7 +404,11 @@ function Invoke-Build {
         $argString = [string]::Join(' ', $argList.ToArray())
 
         Write-Kit ('compiling ' + $p.Rel + ' ...')
-        $r = Invoke-AcpProcess -FilePath $Delphi.Dcc -Arguments $argString -WorkingDirectory $RepoRoot -TimeoutSeconds ($TimeoutMin * 60)
+        try {
+            $r = Invoke-AcpProcess -FilePath $Delphi.Dcc -Arguments $argString -WorkingDirectory $RepoRoot -TimeoutSeconds ($TimeoutMin * 60)
+        } finally {
+            if ($placeholder) { Remove-Item -LiteralPath $placeholder -Force -ErrorAction SilentlyContinue }
+        }
         $text = $r.StdOut
         if ($r.StdErr) { $text = $text + "`r`n--- stderr ---`r`n" + $r.StdErr }
         if (-not $r.Started) { $text = 'failed to start dcc: ' + $r.StartError }
@@ -412,7 +431,7 @@ function Invoke-Build {
             exe = ('bin/' + ($(if ($p.ExeDir) { $p.ExeDir + '/' } else { '' })) + $base + '.exe')
             exe_exists = $exeExists
             missing_res = [bool]$missingRes
-            created_empty_res = $createdRes
+            res_placeholder = [bool]$placeholder
             log = ('build/' + $logName)
         }
         if ($ok -and $diag.Errors -gt 0) { $entry['note'] = 'dcc exit code 0 but error-like lines were counted; check the log' }
@@ -457,6 +476,8 @@ function Invoke-Main {
     }
     if ($suiteList.Count -eq 0) { Fail-Kit '-Suites is empty' }
     $suiteText = [string]::Join(',', $suiteList.ToArray())
+    $plan = @(Get-AcpRunPlan -Suites $suiteList.ToArray())
+    if ($plan.Count -eq 0) { Fail-Kit '-Suites selects no runs' }
 
     $kitDir = $PSScriptRoot
     $repoRoot = [System.IO.Path]::GetFullPath((Join-AcpPath $kitDir '..' '..'))
@@ -475,6 +496,18 @@ function Invoke-Main {
         Write-Kit '-IncludeRealAgent: the real-agent suite talks to a real agent and MAY INCUR API COSTS.' 'WARN'
     }
 
+    # --- the kit's own decision logic, checked in this PowerShell ---
+    if ($SkipKitSelfTest) {
+        Write-Kit 'kit self-test skipped (-SkipKitSelfTest)' 'WARN'
+    } else {
+        $selfTest = Join-AcpPath $kitDir 'selftest' 'Test-AcpKitLogic.ps1'
+        $selfLines = @(& $selfTest -Quiet)
+        $selfFailed = @($selfLines | Where-Object { ([string]$_).StartsWith('FAIL') })
+        foreach ($l in $selfFailed) { Write-Kit ('self-test ' + $l) 'ERROR' }
+        if ($selfFailed.Count -gt 0) { Fail-Kit ('the kit self-test failed (' + $selfFailed.Count + ' cases); the kit would judge results wrongly. Run selftest\Test-AcpKitLogic.ps1 for details.') }
+        Write-Kit ('kit self-test passed (' + @($selfLines | Where-Object { ([string]$_).StartsWith('ok') }).Count + ' cases)') 'OK'
+    }
+
     $binDir = Join-AcpPath $out 'bin'
     if ($SkipBuild -and -not [System.IO.File]::Exists((Join-AcpPath $binDir 'AcpTestSuite.exe'))) {
         Fail-Kit ('-SkipBuild: ' + (ConvertTo-AcpSafePath $binDir) + '\AcpTestSuite.exe not found')
@@ -485,6 +518,11 @@ function Invoke-Main {
     # the real 'opencode' agent, so the kit refuses to run it.
     $suiteSrc = [System.IO.File]::ReadAllText((Join-AcpPath $repoRoot 'AcpTestSuite.dpr'))
     $contractRunner = [regex]::IsMatch($suiteSrc, '\bRunRegisteredTests\b')
+    # Test data (scenarios\, fixtures\) is passed with --data-dir; the runner
+    # must support it, otherwise tests would look for data next to bin\ and fail.
+    $dataDir = Join-AcpPath $repoRoot 'Tests'
+    $frameworkSrc = Join-AcpPath $repoRoot 'Tests' 'Acp.TestFramework.pas'
+    $dataDirRunner = [System.IO.File]::Exists($frameworkSrc) -and ([System.IO.File]::ReadAllText($frameworkSrc).Contains('--data-dir'))
 
     # --- Delphi ---
     $dccName = 'dcc64.exe'
@@ -574,13 +612,13 @@ function Invoke-Main {
     # --- environment record ---
     $symlink = $null
     try { $symlink = Test-SymlinkCreation -ProbeDir (Join-AcpPath $out 'work' '.symlink-probe') } catch { $symlink = $null }
-    $envRec = Get-EnvironmentRecord -Delphi $delphi -DccVersionLine $dccVersion -RepoRoot $repoRoot -OutRoot $out -FastMM $fastmm -Config $config -Plat $plat -DccFlags $commonFlags -SuiteText $suiteText -StrictMode ([bool]$Strict) -Symlink $symlink
+    $envRec = Get-EnvironmentRecord -Delphi $delphi -DccVersionLine $dccVersion -RepoRoot $repoRoot -OutRoot $out -FastMM $fastmm -Config $config -Plat $plat -DccFlags $commonFlags -SuiteText $suiteText -StrictPendingMode ([bool]$StrictPending) -StrictMode ([bool]$Strict) -Symlink $symlink
     Write-AcpJsonFile -Path (Join-AcpPath $out 'environment.json') -Object $envRec
     Write-Kit 'environment.json written'
 
     # --- build ---
     if (-not $SkipBuild) {
-        $projects = Invoke-Build -Delphi $delphi -RepoRoot $repoRoot -Out $out -CommonFlags $commonFlags -TimeoutMin $buildTimeout -MakeRes ([bool]$CreateMissingRes)
+        $projects = Invoke-Build -Delphi $delphi -RepoRoot $repoRoot -Out $out -CommonFlags $commonFlags -TimeoutMin $buildTimeout -MakeRes (-not $NoResPlaceholder)
         $buildSummary = [ordered]@{
             schema = 'acp-validation-build/1'
             configuration = $config
@@ -599,25 +637,49 @@ function Invoke-Main {
         Write-Kit 'build skipped (-SkipBuild)' 'WARN'
     }
 
-    # --- tests ---
+    # --- tests: one runner invocation per planned run ---
     $resultsDir = Join-AcpPath $out 'results'
-    if ([System.IO.Directory]::Exists($resultsDir)) {
-        $prevDir = Join-AcpPath $out ('results.prev-' + (Get-Date).ToString('yyyyMMdd-HHmmss'))
-        Move-Item -LiteralPath $resultsDir -Destination $prevDir
-        Write-Kit ('previous results moved to ' + [System.IO.Path]::GetFileName($prevDir)) 'WARN'
+    $rawDir = Join-AcpPath $out 'raw'
+    foreach ($old in @($resultsDir, $rawDir)) {
+        if ([System.IO.Directory]::Exists($old)) {
+            $prevDir = $old + '.prev-' + (Get-Date).ToString('yyyyMMdd-HHmmss')
+            Move-Item -LiteralPath $old -Destination $prevDir
+            Write-Kit ('previous ' + [System.IO.Path]::GetFileName($old) + '\ moved to ' + [System.IO.Path]::GetFileName($prevDir)) 'WARN'
+        }
     }
     New-AcpDirectory $resultsDir | Out-Null
-    $runInfo = [ordered]@{ started = $false; suites = $suiteText; strict = [bool]$Strict }
+    New-AcpDirectory $rawDir | Out-Null
+    Write-AcpRawReadme -RunDir $out
+    $planRecord = [ordered]@{
+        schema = 'acp-validation-plan/1'
+        suites = $suiteText
+        strict_pending = [bool]$StrictPending
+        strict = [bool]$Strict
+        data_dir = ConvertTo-AcpSafePath $dataDir
+        runs = @($plan | ForEach-Object { [ordered]@{ name = $_.Name; suites = @($_.Suites); runner_strict = [bool]$_.RunnerStrict } })
+    }
+    Write-AcpJsonFile -Path (Join-AcpPath $resultsDir 'test-plan.json') -Object $planRecord
+
     $suiteExe = Join-AcpPath $binDir 'AcpTestSuite.exe'
     $kitErrorAfterBuild = $null
-
+    $notRunReason = $null
     if (-not $contractRunner) {
-        $runInfo['not_run_reason'] = 'AcpTestSuite.dpr does not use Acp.TestFramework (RunRegisteredTests); the legacy suite ignores arguments and starts the real opencode agent, so the kit does not run it'
+        $notRunReason = 'AcpTestSuite.dpr does not use Acp.TestFramework (RunRegisteredTests); the legacy suite ignores arguments and starts the real opencode agent, so the kit does not run it'
         $kitErrorAfterBuild = 'AcpTestSuite.dpr 尚未接入 Acp.TestFramework（CONTRACT 第 1、2 节）。旧版测试程序会忽略命令行参数并启动真实 opencode，工具包拒绝运行它。'
-        Write-Kit $kitErrorAfterBuild 'ERROR'
+    } elseif (-not $dataDirRunner) {
+        $notRunReason = 'Tests\Acp.TestFramework.pas does not support --data-dir; the tests would not find Tests\scenarios and Tests\fixtures'
+        $kitErrorAfterBuild = 'Tests\Acp.TestFramework.pas 不支持 --data-dir，测试找不到 Tests\scenarios 与 Tests\fixtures；工具包不运行测试（runner 版本过旧）。'
     } elseif (-not [System.IO.File]::Exists($suiteExe)) {
-        $runInfo['not_run_reason'] = 'AcpTestSuite.exe was not built'
-        Write-Kit 'AcpTestSuite.exe not built; tests not run' 'ERROR'
+        $notRunReason = 'AcpTestSuite.exe was not built'
+    }
+    if ($kitErrorAfterBuild) { Write-Kit $kitErrorAfterBuild 'ERROR' }
+
+    if ($notRunReason) {
+        foreach ($run in $plan) {
+            $paths = Get-AcpRunPaths -RunDir $out -RunName $run.Name
+            Write-AcpJsonFile -Path (Join-AcpPath $paths.Results 'test-run.json') -Object ([ordered]@{ started = $false; suites = [string]::Join(',', @($run.Suites)); runner_strict = [bool]$run.RunnerStrict; not_run_reason = $notRunReason })
+        }
+        Write-Kit ('tests not run: ' + $notRunReason) 'ERROR'
     } else {
         $testsBin = New-AcpDirectory (Join-AcpPath $binDir 'Tests')
         # CONTRACT section 3: FakeAgent*.exe both next to the runner and in Tests\.
@@ -637,49 +699,49 @@ function Invoke-Main {
         foreach ($old in [System.IO.Directory]::GetFiles($binDir, '*_MemoryManager_EventLog.txt', [System.IO.SearchOption]::AllDirectories)) {
             Remove-Item -LiteralPath $old -Force
         }
-        $workDir = Join-AcpPath $out 'work'
-        if ([System.IO.Directory]::Exists($workDir)) { Remove-Item -LiteralPath $workDir -Recurse -Force }
-        New-AcpDirectory $workDir | Out-Null
+        $workRoot = Join-AcpPath $out 'work'
+        if ([System.IO.Directory]::Exists($workRoot)) { Remove-Item -LiteralPath $workRoot -Recurse -Force }
 
-        $jsonPath = Join-AcpPath $resultsDir 'test-report.json'
-        $junitPath = Join-AcpPath $resultsDir 'junit.xml'
-        $a = New-Object System.Collections.Generic.List[string]
-        $a.Add('"--suite=' + $suiteText + '"')
-        $a.Add('--isolate')
-        $a.Add('"--json=' + $jsonPath + '"')
-        $a.Add('"--junit=' + $junitPath + '"')
-        if ($Strict) { $a.Add('--strict') }
-        $argString = [string]::Join(' ', $a.ToArray())
-        Write-Kit ('running AcpTestSuite.exe ' + (ConvertTo-AcpSafeText -Text $argString))
-        $r = Invoke-AcpProcess -FilePath $suiteExe -Arguments $argString -WorkingDirectory $workDir -TimeoutSeconds ($testTimeout * 60)
-        Write-AcpTextFile -Path (Join-AcpPath $resultsDir 'suite-stdout.log') -Text $r.StdOut
-        Write-AcpTextFile -Path (Join-AcpPath $resultsDir 'suite-stderr.log') -Text $r.StdErr
-        $runInfo = [ordered]@{
-            started = [bool]$r.Started
-            start_error = $r.StartError
-            suites = $suiteText
-            strict = [bool]$Strict
-            command = 'AcpTestSuite.exe ' + (ConvertTo-AcpSafeText -Text $argString)
-            runner_exit_code = $r.ExitCode
-            timed_out = $r.TimedOut
-            duration_ms = $r.DurationMs
-            report_exists = [System.IO.File]::Exists($jsonPath)
-            junit_exists = [System.IO.File]::Exists($junitPath)
+        foreach ($run in $plan) {
+            $paths = Get-AcpRunPaths -RunDir $out -RunName $run.Name
+            New-AcpDirectory $paths.Raw | Out-Null
+            New-AcpDirectory $paths.Results | Out-Null
+            New-AcpDirectory $paths.Work | Out-Null
+            $jsonPath = Join-AcpPath $paths.Raw 'test-report.json'
+            $junitPath = Join-AcpPath $paths.Raw 'junit.xml'
+            $argString = Get-AcpRunnerArguments -Run $run -JsonPath $jsonPath -JUnitPath $junitPath -DataDir $dataDir
+            Write-Kit ('run ' + $run.Name + ': AcpTestSuite.exe ' + (ConvertTo-AcpSafeText -Text $argString))
+            # stderr carries the product logger's output, which is UTF-8 when redirected.
+            $r = Invoke-AcpProcess -FilePath $suiteExe -Arguments $argString -WorkingDirectory $paths.Work -TimeoutSeconds ($testTimeout * 60) -StdErrEncoding (New-Object System.Text.UTF8Encoding($false))
+            Write-AcpTextFile -Path (Join-AcpPath $paths.Raw 'suite-stdout.log') -Text $r.StdOut
+            Write-AcpTextFile -Path (Join-AcpPath $paths.Raw 'suite-stderr.log') -Text $r.StdErr
+            $runInfo = [ordered]@{
+                started = [bool]$r.Started
+                start_error = $r.StartError
+                suites = [string]::Join(',', @($run.Suites))
+                runner_strict = [bool]$run.RunnerStrict
+                command = 'AcpTestSuite.exe ' + (ConvertTo-AcpSafeText -Text $argString)
+                runner_exit_code = $r.ExitCode
+                timed_out = $r.TimedOut
+                duration_ms = $r.DurationMs
+                report_exists = [System.IO.File]::Exists($jsonPath)
+                junit_exists = [System.IO.File]::Exists($junitPath)
+            }
+            if (-not $r.Started) { $runInfo['not_run_reason'] = 'could not start AcpTestSuite.exe: ' + $r.StartError }
+            Write-AcpJsonFile -Path (Join-AcpPath $paths.Results 'test-run.json') -Object $runInfo
+            Write-Kit ('run ' + $run.Name + ': exit code ' + $r.ExitCode + $(if ($r.TimedOut) { ' (timed out)' } else { '' }))
+            $notes = Copy-AcpRunArtifacts -RunDir $out -RunName $run.Name -BinDir $binDir
+            foreach ($n in @($notes)) { if ($n) { Write-Kit $n 'WARN' } }
         }
-        if (-not $r.Started) { $runInfo['not_run_reason'] = 'could not start AcpTestSuite.exe: ' + $r.StartError }
-        Write-Kit ('AcpTestSuite.exe exit code ' + $r.ExitCode + $(if ($r.TimedOut) { ' (timed out)' } else { '' }))
     }
-    Write-AcpJsonFile -Path (Join-AcpPath $resultsDir 'test-run.json') -Object $runInfo
 
-    # --- collect & summarise ---
-    $notes = Copy-AcpRunArtifacts -RunDir $out
-    foreach ($n in @($notes)) { if ($n) { Write-Kit $n 'WARN' } }
-    $verdict = New-AcpRunSummary -RunDir $out -StrictOverride ([bool]$Strict)
+    # --- summarise ---
+    $verdict = New-AcpRunSummary -RunDir $out
 
     Write-Host ''
     Write-Kit ('SUMMARY.md: ' + (ConvertTo-AcpSafePath (Join-AcpPath $out 'SUMMARY.md')))
-    Write-Kit 'Result folders may contain audit logs, transcripts and paths from this machine. Review them before sharing.' 'WARN'
-    Write-Kit '结果目录中的审计日志、转录和 stderr 可能含本机路径，分享前请先检查。' 'WARN'
+    Write-Kit 'raw\ holds unmodified files with local paths: do not share it. Review results\ before sharing.' 'WARN'
+    Write-Kit 'raw\ 含本机路径，不要分享；分享 results\ 前请先检查。' 'WARN'
 
     if ($kitErrorAfterBuild) { return 2 }
     $code = $verdict.ExitCode
