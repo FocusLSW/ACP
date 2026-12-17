@@ -43,7 +43,8 @@ uses
   Acp.ByteStreamTransport in 'Tests\Acp.ByteStreamTransport.pas',
   Acp.SessionTestHarness in 'Tests\Acp.SessionTestHarness.pas',
   Acp.Tests.Session in 'Tests\Acp.Tests.Session.pas',
-  Acp.Tests.SessionClose in 'Tests\Acp.Tests.SessionClose.pas';
+  Acp.Tests.SessionClose in 'Tests\Acp.Tests.SessionClose.pas',
+  Acp.Tests.StdErr in 'Tests\Acp.Tests.StdErr.pas';
 
 begin
   {$IFDEF ACP_FASTMM_FULLDEBUG}

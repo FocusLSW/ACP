@@ -19,12 +19,27 @@ type
 
   TStdErrLineEvent = reference to procedure(const Line: string);
 
+  { Reads the child's stderr and splits it into lines (LF or CR LF).
+
+    Threading contract:
+    - OnLine is called on this reader thread. It is never marshalled with
+      TThread.Synchronize or TThread.Queue: a console host whose main thread
+      is blocked in a request never services that queue, and waiting for it
+      would stop the pipe from being drained (the child then blocks writing
+      stderr). A handler that touches UI must marshal the call itself, for
+      example with TThread.Queue. A handler must return quickly: stderr is
+      not read while it runs.
+    - Assign OnLine before Start. The value is read once when the thread
+      starts; later assignments are ignored.
+    - Exceptions raised by OnLine are logged and swallowed, so the pipe keeps
+      being drained.
+    - Empty lines are logged but not passed to OnLine. }
   TAcpStdErrReaderThread = class(TThread)
   private
     FHandle: THandle;
     FOnLine: TStdErrLineEvent;
     FLogger: IAcpLogger;
-    procedure DoOnLine(const Line: string);
+    procedure DeliverLine(const Callback: TStdErrLineEvent; const Line: string);
   protected
     procedure Execute; override;
   public
@@ -101,10 +116,18 @@ begin
   inherited;
 end;
 
-procedure TAcpStdErrReaderThread.DoOnLine(const Line: string);
+procedure TAcpStdErrReaderThread.DeliverLine(const Callback: TStdErrLineEvent;
+  const Line: string);
 begin
-  if Assigned(FOnLine) then
-    FOnLine(Line);
+  { Runs on this thread; see the threading contract in the interface. }
+  try
+    Callback(Line);
+  except
+    on E: Exception do
+      if Assigned(FLogger) then
+        FLogger.Log(llError, 'StdErr OnLine handler raised ' +
+          E.ClassName + ': ' + E.Message);
+  end;
 end;
 
 procedure TAcpStdErrReaderThread.Execute;
@@ -116,7 +139,9 @@ var
   i, LineStart: Integer;
   OK: BOOL;
   Pending: TBytes;
+  Callback: TStdErrLineEvent;
 begin
+  Callback := FOnLine;
   SetLength(LineBuf, 0);
   SetLength(Pending, 0);
 
@@ -155,12 +180,9 @@ begin
         if Assigned(FLogger) then
           FLogger.Log(llTrace, 'STDERR: ' + Content);
 
-        if Length(Content) > 0 then
-          Synchronize(
-            procedure
-            begin
-              DoOnLine(Content);
-            end);
+        { No Synchronize: the main thread may never service that queue. }
+        if (Length(Content) > 0) and Assigned(Callback) then
+          DeliverLine(Callback, Content);
 
         LineStart := i + 1;
       end;
