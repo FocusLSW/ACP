@@ -145,23 +145,31 @@ function ConvertTo-AcpSafeText {
     # not looked at, and the SUMMARY reminds the owner to review files before
     # sharing them.
     param([string]$Text)
+    return (ConvertTo-AcpSafeTextWith -Text $Text -Rules @(Get-AcpSafeTextRules) -UserName $env:USERNAME -ComputerName $env:COMPUTERNAME)
+}
+
+function ConvertTo-AcpSafeTextWith {
+    # Pure part of ConvertTo-AcpSafeText (see "Pure decision functions" below
+    # for the PowerShell subset it is written in). $Rules: objects with Literal
+    # (a path without a trailing backslash) and Token, longest Literal first.
+    # Each Literal is matched as written, with doubled backslashes (JSON
+    # escaping) and with forward slashes.
+    param([string]$Text, $Rules, [string]$UserName, [string]$ComputerName)
     if ([string]::IsNullOrEmpty($Text)) { return $Text }
     $result = $Text
-    foreach ($rule in (Get-AcpSafeTextRules)) {
-        $lit = $rule.Literal
+    foreach ($rule in @($Rules)) {
+        $lit = [string]$rule.Literal
         foreach ($form in @($lit, $lit.Replace('\', '\\'), $lit.Replace('\', '/'))) {
-            $result = [regex]::Replace($result, [regex]::Escape($form), $rule.Token, 'IgnoreCase')
+            $result = [regex]::Replace($result, [regex]::Escape($form), [string]$rule.Token, 'IgnoreCase')
         }
     }
-    $user = $env:USERNAME
-    if ($user -and $user.Length -ge 2) {
+    if ($UserName -and $UserName.Length -ge 2) {
         # Only whole path segments: \name\ or /name/ or a trailing \name
-        $pattern = '(?<=[\\/])' + [regex]::Escape($user) + '(?=[\\/]|$|["''\s<,;])'
+        $pattern = '(?<=[\\/])' + [regex]::Escape($UserName) + '(?=[\\/]|$|["''\s<,;])'
         $result = [regex]::Replace($result, $pattern, '%USERNAME%', 'IgnoreCase')
     }
-    $computer = $env:COMPUTERNAME
-    if ($computer -and $computer.Length -ge 2) {
-        $result = [regex]::Replace($result, '\b' + [regex]::Escape($computer) + '\b', '%COMPUTERNAME%', 'IgnoreCase')
+    if ($ComputerName -and $ComputerName.Length -ge 2) {
+        $result = [regex]::Replace($result, '\b' + [regex]::Escape($ComputerName) + '\b', '%COMPUTERNAME%', 'IgnoreCase')
     }
     return $result
 }
@@ -371,9 +379,9 @@ function Read-AcpJUnit {
 # ---------------------------------------------------------------------------
 # Pure decision functions
 #
-# Get-AcpRunPlan, Get-AcpRunnerArguments, Get-AcpFastMMAttribution and
-# Get-AcpVerdict read no files, start no processes and look at no environment
-# variables. They are written in a small subset of PowerShell on purpose:
+# Get-AcpRunPlan, Get-AcpRunnerArguments, Get-AcpFastMMAttribution,
+# Get-AcpVerdict and ConvertTo-AcpSafeTextWith (above) read no files, start
+# no processes and look at no environment variables. They are written in a small subset of PowerShell on purpose:
 # selftest\check_kit.py executes these very functions with a small interpreter
 # on any OS, and selftest\Test-AcpKitLogic.ps1 runs them in real PowerShell
 # at the start of every kit run; both use selftest\verdict_cases.json.
@@ -381,8 +389,9 @@ function Read-AcpJUnit {
 # -eq -ne -gt -ge -lt -le -and -or -not -contains -notcontains; +; casts to
 # [bool] [int] [string]; @(), @{}, [pscustomobject]@{}; single-quoted
 # strings; Get-AcpProp; New-Object System.Collections.Generic.List[...];
-# [string]::Join, [regex]::Match; .Add .Contains .Count .ToArray .Trim
-# .TrimEnd .ToLowerInvariant .StartsWith .Substring.
+# [string]::Join, [string]::IsNullOrEmpty, [regex]::Match/Replace/Escape;
+# .Add .Contains .Count .Length .ToArray .Trim .TrimEnd .Replace
+# .ToLowerInvariant .StartsWith .Substring.
 # ---------------------------------------------------------------------------
 
 function Get-AcpRunPlan {

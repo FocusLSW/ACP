@@ -3,8 +3,8 @@
     Self-test of the kit's decision functions in real PowerShell.
 
 .DESCRIPTION
-    Runs Get-AcpRunPlan, Get-AcpRunnerArguments, Get-AcpFastMMAttribution and
-    Get-AcpVerdict from AcpValidation.psm1 against the cases in
+    Runs Get-AcpRunPlan, Get-AcpRunnerArguments, Get-AcpFastMMAttribution,
+    ConvertTo-AcpSafeTextWith and Get-AcpVerdict from AcpValidation.psm1 against the cases in
     verdict_cases.json (the same cases that selftest\check_kit.py executes on
     any OS). Invoke-AcpValidation.ps1 runs this script before anything else
     and stops with exit code 2 when a case fails.
@@ -25,8 +25,9 @@ param(
 $ErrorActionPreference = 'Stop'
 # Reuse the module when the caller (Invoke-AcpValidation.ps1) already imported
 # it: re-importing with -Force here would remove its commands from the caller.
-if ($null -eq (Get-Command Get-AcpVerdict -ErrorAction SilentlyContinue)) {
-    Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'AcpValidation.psm1') -Force -DisableNameChecking
+if ($null -eq (Get-Command -Name 'Get-AcpVerdict' -ErrorAction SilentlyContinue)) {
+    $kitDir = Split-Path -Parent $PSScriptRoot
+    Import-Module (Join-Path $kitDir 'AcpValidation.psm1') -Force -DisableNameChecking
 }
 if (-not $CasesPath) { $CasesPath = Join-Path $PSScriptRoot 'verdict_cases.json' }
 $cases = [System.IO.File]::ReadAllText($CasesPath) | ConvertFrom-Json
@@ -105,6 +106,15 @@ foreach ($c in @($cases.attribution_cases)) {
         }
     } catch { $problem = 'error: ' + $_.Exception.Message }
     Add-Result ('fastmm name: ' + $c.file) $problem
+}
+
+foreach ($c in @($cases.sanitize_cases)) {
+    $problem = ''
+    try {
+        $got = ConvertTo-AcpSafeTextWith -Text $c.text -Rules @($c.rules) -UserName $c.user -ComputerName $c.computer
+        if ($got -cne $c.expect) { $problem = 'got <' + $got + '>, expected <' + $c.expect + '>' }
+    } catch { $problem = 'error: ' + $_.Exception.Message }
+    Add-Result ('sanitize: ' + $c.name) $problem
 }
 
 foreach ($c in @($cases.verdict_cases)) {

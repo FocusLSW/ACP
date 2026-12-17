@@ -729,6 +729,34 @@
    }
   },
   {
+   "name": "run not started, no reason recorded, stale report present",
+   "runs": [
+    {
+     "name": "default",
+     "suites": [
+      "default"
+     ],
+     "runner_strict": true,
+     "runner_exit": null,
+     "tests": [
+      [
+       "T1",
+       "default",
+       "PASS"
+      ]
+     ],
+     "started": false
+    }
+   ],
+   "expect": {
+    "exit": 1,
+    "blocking": [],
+    "consistent": [
+     null
+    ]
+   }
+  },
+  {
    "name": "invalid report",
    "runs": [
     {
@@ -876,6 +904,127 @@
      "P1"
     ]
    }
+  }
+ ],
+ "sanitize_cases": [
+  {
+   "name": "temp folder inside the profile",
+   "rules": [
+    {
+     "Literal": "C:\\Users\\bob\\AppData\\Local\\Temp",
+     "Token": "%TEMP%"
+    },
+    {
+     "Literal": "C:\\Users\\bob",
+     "Token": "%USERPROFILE%"
+    }
+   ],
+   "user": "bob",
+   "computer": "WS-BOB",
+   "text": "failed in C:\\Users\\bob\\AppData\\Local\\Temp\\acp-1\\x.json",
+   "expect": "failed in %TEMP%\\acp-1\\x.json"
+  },
+  {
+   "name": "JSON-escaped path",
+   "rules": [
+    {
+     "Literal": "C:\\Users\\bob\\AppData\\Local\\Temp",
+     "Token": "%TEMP%"
+    },
+    {
+     "Literal": "C:\\Users\\bob",
+     "Token": "%USERPROFILE%"
+    }
+   ],
+   "user": "bob",
+   "computer": "WS-BOB",
+   "text": "{\"message\":\"C:\\\\Users\\\\bob\\\\AppData\\\\Local\\\\Temp\\\\a\"}",
+   "expect": "{\"message\":\"%TEMP%\\\\a\"}"
+  },
+  {
+   "name": "forward slashes, other case",
+   "rules": [
+    {
+     "Literal": "C:\\Users\\bob\\AppData\\Local\\Temp",
+     "Token": "%TEMP%"
+    },
+    {
+     "Literal": "C:\\Users\\bob",
+     "Token": "%USERPROFILE%"
+    }
+   ],
+   "user": "bob",
+   "computer": "WS-BOB",
+   "text": "c:/users/BOB/src",
+   "expect": "%USERPROFILE%/src"
+  },
+  {
+   "name": "user name segment outside the profile",
+   "rules": [
+    {
+     "Literal": "C:\\Users\\bob\\AppData\\Local\\Temp",
+     "Token": "%TEMP%"
+    },
+    {
+     "Literal": "C:\\Users\\bob",
+     "Token": "%USERPROFILE%"
+    }
+   ],
+   "user": "bob",
+   "computer": "WS-BOB",
+   "text": "D:\\data\\bob\\logs and bobcat",
+   "expect": "D:\\data\\%USERNAME%\\logs and bobcat"
+  },
+  {
+   "name": "JSON-escaped user name segment",
+   "rules": [
+    {
+     "Literal": "C:\\Users\\bob\\AppData\\Local\\Temp",
+     "Token": "%TEMP%"
+    },
+    {
+     "Literal": "C:\\Users\\bob",
+     "Token": "%USERPROFILE%"
+    }
+   ],
+   "user": "bob",
+   "computer": "WS-BOB",
+   "text": "\"D:\\\\home\\\\bob\\\\x\"",
+   "expect": "\"D:\\\\home\\\\%USERNAME%\\\\x\""
+  },
+  {
+   "name": "computer name",
+   "rules": [
+    {
+     "Literal": "C:\\Users\\bob\\AppData\\Local\\Temp",
+     "Token": "%TEMP%"
+    },
+    {
+     "Literal": "C:\\Users\\bob",
+     "Token": "%USERPROFILE%"
+    }
+   ],
+   "user": "bob",
+   "computer": "WS-BOB",
+   "text": "host WS-BOB said",
+   "expect": "host %COMPUTERNAME% said"
+  },
+  {
+   "name": "nothing to replace",
+   "rules": [
+    {
+     "Literal": "C:\\Users\\bob\\AppData\\Local\\Temp",
+     "Token": "%TEMP%"
+    },
+    {
+     "Literal": "C:\\Users\\bob",
+     "Token": "%USERPROFILE%"
+    }
+   ],
+   "user": "bob",
+   "computer": "WS-BOB",
+   "text": "plain text",
+   "expect": "plain text"
   }
  ]
 }

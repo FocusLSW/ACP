@@ -9,27 +9,54 @@ What this does:
     that named arguments passed to kit functions exist in their param blocks;
   * extracts the regular expressions from AcpValidation.psm1 and runs them
     (with Python's re module) against fake dcc output and FastMM log text;
-  * re-implements the verdict rules of Get-AcpVerdict in Python and runs them
-    against fake test-report.json / junit.xml scenarios built in the CONTRACT
-    format.
+  * EXECUTES the kit's pure decision functions (Get-AcpRunPlan,
+    Get-AcpRunnerArguments, Get-AcpFastMMAttribution,
+    ConvertTo-AcpSafeTextWith, Get-AcpVerdict) from the real source text of
+    AcpValidation.psm1 with psmini.py, a small interpreter for the PowerShell
+    subset they are written in, against selftest/verdict_cases.json (the same
+    cases selftest/Test-AcpKitLogic.ps1 runs in real PowerShell);
+  * checks that the main script wires the plan, --data-dir and the
+    PowerShell self-test, and, when the repository is next to the kit, that
+    the runner writes the FastMM log names and supports --data-dir as the kit
+    expects.
+
+--mutation-test copies the kit, breaks the decision logic in a number of
+deliberate ways (one at a time) and checks that this self-check then FAILS
+for every one of them; it also checks that the unmodified copy passes.
 
 What this does NOT do: it does not run PowerShell, does not parse the scripts
-with the real PowerShell parser, does not run Delphi. Passing here says nothing
-about the kit working on Windows. Python's re and .NET regex agree on the
+with the real PowerShell parser, does not run Delphi. psmini.py follows
+PowerShell 5.1 semantics only for the subset the decision functions use.
+Passing here says nothing about the kit working on Windows; it is a Python
+self-check of the kit's logic. Python's re and .NET regex agree on the
 constructs used here ((?im), \\b, \\d, lookarounds, non-capturing groups), but
 they are different engines.
 
-Usage: python3 -I check_kit.py [kit_dir]
-Exit code: 0 all checks passed, 1 a check failed.
+Usage: python3 -I check_kit.py [kit_dir] [--quiet] [--no-repo]
+       python3 -I check_kit.py --mutation-test [kit_dir]
+Exit code: 0 all checks passed, 1 a check failed (with --mutation-test: a
+mutation was not detected, or the unmodified kit failed), 2 usage error.
 """
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
-import xml.etree.ElementTree as ET
 
-KIT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), '..'))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.dont_write_bytecode = True  # leave no __pycache__ in the kit
+sys.path.insert(0, HERE)
+import psmini  # noqa: E402
+
+ARGS = [a for a in sys.argv[1:] if not a.startswith('--')]
+FLAGS = {a for a in sys.argv[1:] if a.startswith('--')}
+if FLAGS - {'--quiet', '--no-repo', '--mutation-test'} or len(ARGS) > 1:
+    print(__doc__)
+    sys.exit(2)
+KIT = os.path.abspath(ARGS[0] if ARGS else os.path.join(HERE, '..'))
+QUIET = '--quiet' in FLAGS
 FAILS = []
 PASSES = 0
 
@@ -38,10 +65,120 @@ def check(cond, msg):
     global PASSES
     if cond:
         PASSES += 1
-        print('  ok   ' + msg)
+        if not QUIET:
+            print('  ok   ' + msg)
     else:
         FAILS.append(msg)
         print('  FAIL ' + msg)
+
+
+def section(title):
+    if not QUIET:
+        print(title)
+
+
+# ---------------------------------------------------------------------------
+# --mutation-test: break the decision logic on purpose and make sure the
+# self-check notices. Each entry: (file, exact text, replacement, what breaks).
+# The text must occur exactly once, so a refactoring that moves it makes the
+# mutation test fail loudly instead of silently testing nothing.
+PSM = 'AcpValidation.psm1'
+MAIN = 'Invoke-AcpValidation.ps1'
+MUTATIONS = [
+    (PSM, "if ($blocking.Count -gt 0) { $exit = 1 }", "if ($blocking.Count -gt 99) { $exit = 1 }",
+     'FAIL outside pending-fix no longer blocks'),
+    (PSM, "if ($suite -eq 'pending-fix') {\n                            $pendingFails.Add($t)",
+     "if ($true) {\n                            $pendingFails.Add($t)", 'every FAIL is treated as pending-fix'),
+    (PSM, "Name = 'default'; Suites = @('default'); RunnerStrict = $true",
+     "Name = 'default'; Suites = @('default'); RunnerStrict = $false", 'default run without --strict'),
+    (PSM, "Name = 'pending-fix'; Suites = @('pending-fix'); RunnerStrict = $false",
+     "Name = 'pending-fix'; Suites = @('pending-fix'); RunnerStrict = $true", 'pending-fix run with --strict'),
+    (PSM, "    if ($DataDir) { $a.Add('\"--data-dir=' + $DataDir.TrimEnd('\\') + '\"') }\n", "",
+     '--data-dir not passed to the runner'),
+    (PSM, "if (Get-AcpProp $Run 'RunnerStrict' $false) { $a.Add('--strict') }", "",
+     '--strict not passed to the runner'),
+    (PSM, "if ($defaultSkips.Count -gt 0) { $exit = 1 }", "if ($false) { $exit = 1 }",
+     'SKIP in default no longer blocks'),
+    (PSM, "if ($suite -eq 'default') {\n                            $defaultSkips.Add($t)",
+     "if ($suite -eq 'xdefault') {\n                            $defaultSkips.Add($t)", 'default SKIP counted as another suite'),
+    (PSM, "if ($StrictPending -and (", "if ($false -and (", '-StrictPending ignored'),
+    (PSM, "if ($Strict -and $otherSkips.Count -gt 0)", "if ($Strict -and ($otherSkips.Count + $pendingFails.Count) -gt 0)",
+     '-Strict also blocks pending-fix FAIL'),
+    (PSM, "if ($Strict -and $otherSkips.Count -gt 0) { $exit = 1 }", "",
+     '-Strict no longer blocks SKIP in other suites'),
+    (PSM, "if ($fastmmCount -gt 0) {", "if ($fastmmCount -gt 1) {", 'a single FastMM log no longer blocks'),
+    (PSM, "if (($fails + $skips) -gt 0) { $expected = 1 }", "if ($fails -gt 0) { $expected = 1 }",
+     'strict runner exit cross-check ignores SKIP'),
+    (PSM, "if ($nonPendingFails -gt 0) { $expected = 1 }", "if ($fails -gt 0) { $expected = 1 }",
+     'non-strict runner exit cross-check counts pending-fix FAIL'),
+    (PSM, "$consistent = ($runnerExit -eq $expected)", "$consistent = $true",
+     'runner exit code no longer cross-checked'),
+    (PSM, "if ($runnerExit -eq 2) {", "if ($runnerExit -eq 3) {", 'runner self-error 2 no longer blocks'),
+    (PSM, "if (-not $started) { $exit = 1 }", "if (-not $started) { }", 'a run that did not start no longer blocks'),
+    (PSM, "if ($suites -notcontains $suite) {", "if ($false) {", 'tests of an unexpected suite accepted'),
+    (PSM, "$script:AllSuites = @('default', 'pending-fix', 'fs-ntfs', 'stress', 'soak')",
+     "$script:AllSuites = @('default', 'pending-fix', 'fs-ntfs', 'stress', 'soak', 'real-agent')",
+     "'all' includes the paid real-agent suite"),
+    (PSM, "TestId = $tag.Substring(5)", "TestId = $tag.Substring(4)", 'per-test FastMM log attributed to a wrong id'),
+    (PSM, "if ($tag.StartsWith('test-')) {", "if ($tag.StartsWith('tst-')) {", 'per-test FastMM log not recognised'),
+    (PSM, "foreach ($form in @($lit, $lit.Replace('\\', '\\\\'), $lit.Replace('\\', '/'))) {",
+     "foreach ($form in @($lit, $lit.Replace('\\', '/'))) {", 'JSON-escaped paths no longer sanitised'),
+    (MAIN, " -DataDir $dataDir", "", 'main script does not pass the data dir'),
+    (MAIN, "$selfLines = @(& $selfTest -Quiet)", "$selfLines = @()", 'main script skips the PowerShell self-test'),
+]
+
+
+def mutation_test():
+    me = os.path.abspath(__file__)
+    failures = []
+
+    def run(copy):
+        p = subprocess.run([sys.executable, '-I', me, copy, '--quiet', '--no-repo'],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=600)
+        return p.returncode, p.stdout
+
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = os.path.join(tmp, 'kit')
+        shutil.copytree(KIT, copy, ignore=shutil.ignore_patterns('__pycache__', 'out', '*.pyc'))
+        code, out = run(copy)
+        print('unmodified kit: exit %d (expected 0)' % code)
+        if code != 0:
+            failures.append('unmodified kit does not pass:\n' + out)
+        for fname, old, new, what in MUTATIONS:
+            path = os.path.join(copy, fname)
+            with open(path, 'rb') as f:
+                original = f.read()
+            # Match with LF or CRLF line ends; keep the file's own bytes otherwise.
+            crlf = b'\r\n' in original
+            o = old.replace('\n', '\r\n') if crlf else old
+            r = new.replace('\n', '\r\n') if crlf else new
+            n = original.count(o.encode('utf-8'))
+            if n != 1:
+                print('  STALE    %s: text found %d times in %s' % (what, n, fname))
+                failures.append('stale mutation: ' + what)
+                continue
+            with open(path, 'wb') as f:
+                f.write(original.replace(o.encode('utf-8'), r.encode('utf-8')))
+            try:
+                code, out = run(copy)
+            finally:
+                with open(path, 'wb') as f:
+                    f.write(original)
+            caught = [l.strip() for l in out.splitlines() if l.strip().startswith('FAIL')]
+            if code == 1 and caught:
+                print('  detected %s (%d check(s) failed, first: %s)' % (what, len(caught), caught[0][5:][:90]))
+            else:
+                print('  MISSED   %s (exit %d)' % (what, code))
+                failures.append('mutation not detected: ' + what)
+    print()
+    print('%d mutations, %d not detected or stale; unmodified kit %s' % (
+        len(MUTATIONS), sum(1 for f in failures if not f.startswith('unmodified')),
+        'FAILED' if any(f.startswith('unmodified') for f in failures) else 'passed'))
+    return 1 if failures else 0
+
+
+if '--mutation-test' in FLAGS:
+    sys.exit(mutation_test())
 
 
 def read(name, mode='r'):
@@ -53,10 +190,10 @@ def read(name, mode='r'):
         return f.read()
 
 
-PS_FILES = ['Invoke-AcpValidation.ps1', 'Collect-AcpResults.ps1', 'AcpValidation.psm1']
+PS_FILES = ['Invoke-AcpValidation.ps1', 'Collect-AcpResults.ps1', 'AcpValidation.psm1', 'selftest/Test-AcpKitLogic.ps1']
 
 # ---------------------------------------------------------------------------
-print('[1] encodings and line endings')
+section('[1] encodings and line endings')
 for name in PS_FILES:
     raw = read(name, 'rb')
     has_non_ascii = any(b > 127 for b in raw)
@@ -118,7 +255,7 @@ def strip_ps(text):
     return ''.join(out)
 
 
-print('[2] PowerShell 5.1 compatibility (heuristic)')
+section('[2] PowerShell 5.1 compatibility (heuristic)')
 for name in PS_FILES:
     code = strip_ps(read(name))
     bad = {
@@ -129,14 +266,14 @@ for name in PS_FILES:
         r'-Parallel\b': 'ForEach-Object -Parallel (PS 7 only)',
         r'(?m)^\s*class\s+\w+': 'PowerShell classes (avoided on purpose)',
         r'\s\?\s[^:\n]+\s:\s': 'ternary operator (PS 7 only)',
-        r'\bJoin-Path\s+[^\s)]+\s+[^\s)\-][^\s)]*\s+[^\s|)\-]': 'Join-Path with more than two positional parts (PS 6+)',
+        r'\bJoin-Path\s+[^\s)]+\s+[^\s)\-][^\s)]*\s+[^\s|)\-};]': 'Join-Path with more than two positional parts (PS 6+)',
         r'\$PSStyle\b': '$PSStyle (PS 7.2+)',
     }
     for pat, what in bad.items():
         hits = [code.count('\n', 0, m.start()) + 1 for m in re.finditer(pat, code)]
         check(not hits, f'{name}: no {what}' + (f' (lines {hits[:5]})' if hits else ''))
 
-print('[3] delimiter balance (strings and comments excluded)')
+section('[3] delimiter balance (strings and comments excluded)')
 pairs = {')': '(', '}': '{', ']': '['}
 for name in PS_FILES:
     code = strip_ps(read(name))
@@ -153,18 +290,19 @@ for name in PS_FILES:
         problem = f"unclosed '{stack[-1][0]}' from line {code.count(chr(10), 0, stack[-1][1]) + 1}"
     check(problem is None, f'{name}: (), {{}}, [] balanced' + (f' - {problem}' if problem else ''))
 
-print('[4] functions called vs defined, named arguments vs param blocks')
+section('[4] functions called vs defined, named arguments vs param blocks')
 all_text = {n: read(n) for n in PS_FILES}
 defs = {}
 for name, text in all_text.items():
     code = strip_ps(text)
     for m in re.finditer(r'(?im)^\s*function\s+([\w-]+)', code):
         fname = m.group(1)
-        # param block directly after the function header
-        body = text[m.end():m.end() + 4000]
-        pm = re.search(r'param\s*\(', body)
+        # param block directly after the function header (comments and
+        # strings are blanked in code, so it is the first thing in the body)
+        body = code[m.end():m.end() + 6000]
+        pm = re.match(r'\s*\{\s*param\s*\(', body)
         params = set()
-        if pm and pm.start() < 800:
+        if pm:
             depth, k = 0, pm.end() - 1
             while k < len(body):
                 if body[k] == '(':
@@ -224,7 +362,7 @@ check(not undefined, 'every kit function that is called is defined' + (f' - {und
 check(not bad_args, 'named arguments match param blocks' + (f' - {bad_args[:8]}' if bad_args else ''))
 
 # ---------------------------------------------------------------------------
-print('[5] regular expressions from AcpValidation.psm1 against fake text')
+section('[5] regular expressions from AcpValidation.psm1 against fake text')
 psm1 = all_text['AcpValidation.psm1']
 
 
@@ -290,135 +428,196 @@ check(bool(re.search(FMNAME, r'bin\AcpTestSuite_MemoryManager_EventLog.txt')) an
       'FastMM log file name pattern')
 
 # ---------------------------------------------------------------------------
-print('[6] verdict rules (Python port of Get-AcpVerdict) on CONTRACT-format reports')
+section('[6] decision functions of AcpValidation.psm1 executed (psmini) on selftest/verdict_cases.json')
+
+DECISION_FUNCS = ['Get-AcpRunPlan', 'Get-AcpRunnerArguments', 'Get-AcpFastMMAttribution',
+                  'ConvertTo-AcpSafeTextWith', 'Get-AcpVerdict']
+P = psmini.PSObj
 
 
-def read_report(path):
-    try:
-        with open(path, encoding='utf-8-sig') as f:
-            obj = json.load(f)
-    except Exception:
-        return None
+def ps_value(v):
+    """JSON value -> the value ConvertFrom-Json would give (objects become PSObj)."""
+    return psmini.from_json(v)
+
+
+def ids(items):
+    return ','.join(psmini.to_str(x) for x in items)
+
+
+def new_case_run(r):
+    """Same conversion as New-CaseRun in Test-AcpKitLogic.ps1."""
     tests = []
-    for t in obj.get('tests', []):
-        r = str(t.get('result', '')).upper()
-        if r not in ('PASS', 'FAIL', 'SKIP'):
-            r = 'FAIL'
-        tests.append({'id': t.get('id'), 'suite': str(t.get('suite', '')).lower(), 'result': r})
-    return tests
-
-
-def read_junit(path):
-    root = ET.parse(path).getroot()
-    cases = root.iter('testcase')
-    tests = fails = skips = 0
-    for c in cases:
-        tests += 1
-        if c.find('failure') is not None or c.find('error') is not None:
-            fails += 1
-        elif c.find('skipped') is not None:
-            skips += 1
-    return tests, fails, skips
-
-
-def verdict(build_ok, tests, runner_exit, strict, fastmm_logs=0, timed_out=False):
-    code = 0 if build_ok else 1
-    if tests is None:
-        return 1, None
-    if timed_out or runner_exit == 2:
-        code = 1
-    blocking = [t for t in tests if t['result'] == 'FAIL' and t['suite'] != 'pending-fix']
-    pending = [t for t in tests if t['result'] == 'FAIL' and t['suite'] == 'pending-fix']
-    skips = [t for t in tests if t['result'] == 'SKIP']
-    if blocking:
-        code = 1
-    if strict and (pending or skips):
-        code = 1
-    consistent = None
-    if runner_exit is not None and runner_exit != 2 and not timed_out:
-        if strict:
-            expected = 1 if (len(blocking) + len(pending) + len(skips)) > 0 else 0
+    npass = nfail = nskip = 0
+    for t in r.get('tests', []):
+        res = str(t[2])
+        tests.append(P({'Id': str(t[0]), 'Name': 'n' + str(t[0]), 'Suite': str(t[1]), 'Result': res, 'Message': ''}))
+        if res == 'PASS':
+            npass += 1
+        elif res == 'FAIL':
+            nfail += 1
         else:
-            expected = 1 if blocking else 0
-        consistent = runner_exit == expected
-        if not consistent:
-            code = 1
-    if fastmm_logs:
-        code = 1
-    return code, consistent
+            nskip += 1
+    info = P({'started': bool(r.get('started', True)), 'timed_out': bool(r.get('timed_out', False)),
+              'runner_exit_code': r.get('runner_exit'), 'not_run_reason': r.get('not_run_reason')})
+    if r.get('report_valid', True):
+        report = P({'Valid': True, 'Problems': [], 'Tests': tests, 'Pass': npass, 'Fail': nfail, 'Skip': nskip})
+    else:
+        report = P({'Valid': False, 'Problems': ['test-report.json is not valid JSON'], 'Tests': [], 'Pass': 0, 'Fail': 0, 'Skip': 0})
+    junit = P({'Valid': True, 'Problem': None, 'Tests': len(tests), 'Failures': nfail, 'Skipped': nskip})
+    return P({'Name': str(r['name']), 'Suites': list(r.get('suites', [])), 'RunnerStrict': bool(r.get('runner_strict')),
+              'RunInfo': info, 'Report': report, 'JUnit': junit})
 
 
-def make_report(results):
-    tests = [{'id': i, 'name': 'n' + i, 'suite': s, 'result': r, 'duration_ms': 1, 'assertions': 1, 'message': ''}
-             for i, s, r in results]
-    summary = {'pass': sum(r == 'PASS' for _, _, r in results), 'fail': sum(r == 'FAIL' for _, _, r in results),
-               'skip': sum(r == 'SKIP' for _, _, r in results)}
-    return {'schema': 'acp-test-report/1', 'program': 'AcpTestSuite', 'started_utc': '2026-12-14T00:00:00Z',
-            'finished_utc': '2026-12-14T00:00:01Z', 'summary': summary, 'tests': tests}
+def one(items):
+    """A function's output as PowerShell assigns it to a scalar variable."""
+    return psmini.collapse(items)
 
 
-def make_junit(results):
-    suites = {}
-    for i, s, r in results:
-        suites.setdefault(s, []).append((i, r))
-    parts = ['<testsuites>']
-    for s, cases in suites.items():
-        f = sum(r == 'FAIL' for _, r in cases)
-        k = sum(r == 'SKIP' for _, r in cases)
-        parts.append(f'<testsuite name="{s}" tests="{len(cases)}" failures="{f}" skipped="{k}">')
-        for i, r in cases:
-            inner = '<failure message="x"/>' if r == 'FAIL' else ('<skipped message="y"/>' if r == 'SKIP' else '')
-            parts.append(f'<testcase classname="{s}" name="{i} n{i}" time="0.001">{inner}</testcase>')
-        parts.append('</testsuite>')
-    parts.append('</testsuites>')
-    return ''.join(parts)
+def run_case(label, fn):
+    try:
+        problem = fn()
+    except (psmini.Unsupported, psmini.PSRuntimeError) as e:
+        problem = 'psmini: %s: %s' % (type(e).__name__, e)
+    except Exception as e:  # a bug in the case data or in psmini
+        problem = 'error: %s: %s' % (type(e).__name__, e)
+    check(not problem, label + ('' if not problem else ' -- ' + problem))
 
 
-scenarios = [
-    # name, results, runner_exit, strict, fastmm, expected_code, expected_consistent
-    ('all pass', [('T1', 'default', 'PASS'), ('T2', 'fs-ntfs', 'PASS')], 0, False, 0, 0, True),
-    ('pending-fix FAIL is non-blocking', [('T1', 'default', 'PASS'), ('P1', 'pending-fix', 'FAIL')], 0, False, 0, 0, True),
-    ('pending-fix FAIL blocks under strict', [('T1', 'default', 'PASS'), ('P1', 'pending-fix', 'FAIL')], 1, True, 0, 1, True),
-    ('default SKIP is only a warning', [('T1', 'default', 'SKIP')], 0, False, 0, 0, True),
-    ('default SKIP blocks under strict', [('T1', 'default', 'SKIP')], 1, True, 0, 1, True),
-    ('default FAIL blocks', [('T1', 'default', 'FAIL')], 1, False, 0, 1, True),
-    ('runner says 0 despite a FAIL -> inconsistent', [('T1', 'default', 'FAIL')], 0, False, 0, 1, False),
-    ('runner says 1 with only pending-fix FAIL -> inconsistent', [('P1', 'pending-fix', 'FAIL')], 1, False, 0, 1, False),
-    ('runner self-error 2', [('T1', 'default', 'PASS')], 2, False, 0, 1, None),
-    ('FastMM log makes an all-PASS run fail', [('T1', 'default', 'PASS')], 0, False, 1, 1, True),
-]
-with tempfile.TemporaryDirectory() as tmp:
-    for name, results, rexit, strict, fm, exp_code, exp_cons in scenarios:
-        rp = os.path.join(tmp, 'test-report.json')
-        jp = os.path.join(tmp, 'junit.xml')
-        with open(rp, 'w', encoding='utf-8') as f:
-            json.dump(make_report(results), f)
-        with open(jp, 'w', encoding='utf-8') as f:
-            f.write(make_junit(results))
-        tests = read_report(rp)
-        jt = read_junit(jp)
-        same_counts = jt == (len(tests), sum(t['result'] == 'FAIL' for t in tests), sum(t['result'] == 'SKIP' for t in tests))
-        code, cons = verdict(True, tests, rexit, strict, fm)
-        check(code == exp_code and cons == exp_cons and same_counts,
-              f'scenario "{name}": kit exit {code} (expected {exp_code}), runner consistent {cons}, junit counts match {same_counts}')
-    code, _ = verdict(False, [{'id': 'T1', 'suite': 'default', 'result': 'PASS'}], 0, False)
-    check(code == 1, 'build failure alone gives exit 1')
-    bad = os.path.join(tmp, 'bad.json')
-    with open(bad, 'w') as f:
-        f.write('{"schema":')
-    check(read_report(bad) is None and verdict(True, None, 0, False)[0] == 1, 'unparsable report gives exit 1')
+def get(obj, name):
+    return obj[name] if isinstance(obj, P) else None
 
-# Make sure the PowerShell verdict uses the same suite names and rules as the port.
-ps_verdict = psm1[psm1.find('function Get-AcpVerdict'):psm1.find('function New-AcpRunSummary')]
-check("$t.Suite -eq 'pending-fix'" in ps_verdict and "$t.Suite -eq 'default'" in ps_verdict,
-      'PowerShell verdict classifies by pending-fix/default like the port')
-check('($Report.Fail + $Report.Skip) -gt 0' in ps_verdict and '$blocking.Count -gt 0' in ps_verdict,
-      'PowerShell expected-runner-exit rule matches the port')
+
+try:
+    with open(os.path.join(KIT, 'selftest', 'verdict_cases.json'), encoding='utf-8') as f:
+        CASES = json.load(f)
+except Exception as e:
+    CASES = None
+    check(False, 'selftest/verdict_cases.json readable: %s' % e)
+
+try:
+    INTERP, _ = psmini.load_module(os.path.join(KIT, 'AcpValidation.psm1'), DECISION_FUNCS)
+except Exception as e:
+    INTERP = None
+    check(False, 'decision functions parse with psmini: %s: %s' % (type(e).__name__, e))
+
+if CASES is not None and INTERP is not None:
+    check(all(len(CASES.get(k, [])) > 0 for k in ('plan_cases', 'args_cases', 'attribution_cases', 'sanitize_cases', 'verdict_cases')),
+          'every case group is present and non-empty')
+
+    for c in CASES['plan_cases']:
+        def f(c=c):
+            got = INTERP.call('Get-AcpRunPlan', named={'Suites': list(c['suites'])})
+            exp = c['expect']
+            if len(got) != len(exp):
+                return 'expected %d runs, got %d' % (len(exp), len(got))
+            for i, (g, e) in enumerate(zip(got, exp)):
+                if (psmini.to_str(get(g, 'Name')) != e['Name'] or ids(psmini.as_list(get(g, 'Suites'))) != ids(e['Suites'])
+                        or bool(psmini.truthy(get(g, 'RunnerStrict'))) != bool(e['RunnerStrict'])):
+                    return 'run %d: got %r, expected %r' % (i, g, e)
+            return ''
+        run_case('plan: ' + c['name'], f)
+
+    for c in CASES['args_cases']:
+        def f(c=c):
+            run = P({'Name': c['run']['Name'], 'Suites': list(c['run']['Suites']), 'RunnerStrict': bool(c['run']['RunnerStrict'])})
+            got = psmini.to_str(one(INTERP.call('Get-AcpRunnerArguments', named={
+                'Run': run, 'JsonPath': c['json'], 'JUnitPath': c['junit'], 'DataDir': c['data_dir']})))
+            return '' if got == c['expect'] else 'got <%s>, expected <%s>' % (got, c['expect'])
+        run_case('args: ' + c['name'], f)
+
+    for c in CASES['attribution_cases']:
+        def f(c=c):
+            got = one(INTERP.call('Get-AcpFastMMAttribution', named={'FileName': c['file']}))
+            e = c['expect']
+            if e is None:
+                return '' if got is None else 'expected no attribution, got %r' % (got,)
+            if got is None:
+                return 'expected %s, got none' % e['Kind']
+            g = tuple(psmini.to_str(get(got, k)) if get(got, k) is not None else None for k in ('Program', 'Kind', 'TestId'))
+            x = (e['Program'], e['Kind'], e['TestId'])
+            return '' if g == x else 'got %r, expected %r' % (g, x)
+        run_case('fastmm name: ' + c['file'], f)
+
+    for c in CASES['sanitize_cases']:
+        def f(c=c):
+            rules = [ps_value(r) for r in c['rules']]
+            got = psmini.to_str(one(INTERP.call('ConvertTo-AcpSafeTextWith', named={
+                'Text': c['text'], 'Rules': rules, 'UserName': c['user'], 'ComputerName': c['computer']})))
+            return '' if got == c['expect'] else 'got <%s>, expected <%s>' % (got, c['expect'])
+        run_case('sanitize: ' + c['name'], f)
+
+    for c in CASES['verdict_cases']:
+        def f(c=c):
+            runs = [new_case_run(r) for r in c['runs'] if r is not None]
+            build = P({'projects': [P({'project': 'X.dpr', 'ok': bool(c.get('build_ok', True))})]})
+            logs = [P({'File': 'x_MemoryManager_EventLog.txt'}) for _ in range(int(c.get('fastmm', 0)))]
+            v = one(INTERP.call('Get-AcpVerdict', named={
+                'BuildSummary': build, 'Runs': runs, 'FastMMLogs': logs,
+                'StrictPending': bool(c.get('strict_pending', False)), 'Strict': bool(c.get('strict', False))}))
+            e = c['expect']
+            got_exit = psmini.to_int(get(v, 'ExitCode'))
+            got_block = ','.join(sorted(psmini.to_str(get(x, 'Id')) for x in psmini.as_list(get(v, 'BlockingFailures'))))
+            exp_block = ','.join(sorted(e['blocking']))
+            cons = []
+            for rc in psmini.as_list(get(v, 'RunChecks')):
+                cv = get(rc, 'Consistent')
+                cons.append('null' if cv is None else str(bool(psmini.truthy(cv))))
+            exp_cons = ['null' if x is None else str(bool(x)) for x in e['consistent']]
+            if got_exit != e['exit']:
+                return 'exit %s, expected %s (notes: %s)' % (got_exit, e['exit'],
+                                                            ' | '.join(psmini.to_str(n) for n in psmini.as_list(get(v, 'Notes'))))
+            if got_block != exp_block:
+                return 'blocking [%s], expected [%s]' % (got_block, exp_block)
+            if cons != exp_cons:
+                return 'runner exit consistency %s, expected %s' % (cons, exp_cons)
+            if 'pending_passes' in e:
+                gp = ','.join(psmini.to_str(get(x, 'Id')) for x in psmini.as_list(get(v, 'PendingFixPasses')))
+                if gp != ','.join(e['pending_passes']):
+                    return 'pending-fix passes [%s], expected [%s]' % (gp, ','.join(e['pending_passes']))
+            return ''
+        run_case('verdict: ' + c['name'], f)
+
+# The PowerShell harness must run the same groups as this script.
+harness = all_text.get('selftest/Test-AcpKitLogic.ps1', '')
+for grp, fn in (('plan_cases', 'Get-AcpRunPlan'), ('args_cases', 'Get-AcpRunnerArguments'),
+                ('attribution_cases', 'Get-AcpFastMMAttribution'), ('sanitize_cases', 'ConvertTo-AcpSafeTextWith'),
+                ('verdict_cases', 'Get-AcpVerdict')):
+    check(('$cases.' + grp) in harness and fn in harness, 'Test-AcpKitLogic.ps1 runs %s through %s' % (grp, fn))
 
 # ---------------------------------------------------------------------------
-print('[7] privacy rules in the main script')
+section('[7] wiring of the main script (and, when present, the repository runner)')
 main = all_text['Invoke-AcpValidation.ps1']
 main_code = strip_ps(main)
+check(re.search(r'Get-AcpRunPlan\s+-Suites', main_code) is not None, 'main script builds the run plan with Get-AcpRunPlan')
+check(re.search(r'Get-AcpRunnerArguments\b[^\n]*-DataDir\s+\$dataDir', main_code) is not None,
+      'main script passes -DataDir to Get-AcpRunnerArguments')
+check(re.search(r"\$dataDir\s*=\s*Join-(?:Acp)?Path\s+\$repoRoot\s+'Tests'", main, re.I) is not None,
+      'data dir is <repo>\\Tests (where Tests\\scenarios and Tests\\fixtures live)')
+check(re.search(r'&\s*\$selfTest\s+-Quiet', main_code) is not None, 'main script runs selftest\\Test-AcpKitLogic.ps1')
+check(re.search(r"Fail-Kit\s+\('the kit self-test failed", main) is not None, 'a failing PowerShell self-test stops the kit')
+check(re.search(r'Get-AcpVerdict\b[^\n]*-StrictPending', all_text['Collect-AcpResults.ps1'] + psm1) is not None,
+      'verdict is computed with -StrictPending')
+
+repo = os.path.abspath(os.path.join(KIT, '..', '..'))
+runner_src = os.path.join(repo, 'Tests', 'Acp.TestFramework.pas')
+if '--no-repo' not in FLAGS and os.path.isfile(runner_src):
+    with open(runner_src, encoding='utf-8-sig', errors='replace') as f:
+        rsrc = f.read()
+    check("'--data-dir'" in rsrc or "'data-dir'" in rsrc, 'repository runner accepts --data-dir')
+    # FastMMLogPathFor inserts '.' + tag before the suffix: <exe>.test-<Id>_MemoryManager_EventLog.txt
+    check(re.search(r"FastMMLogPathFor\([^;]*'test-'\s*\+\s*Id", rsrc) is not None and "'before-run'" in rsrc
+          and "'_MemoryManager_EventLog.txt'" in rsrc and re.search(r"'\.'\s*\+\s*Tag", rsrc) is not None,
+          'repository runner names per-test FastMM logs the way Get-AcpFastMMAttribution expects')
+    if os.path.isdir(os.path.join(repo, 'Tests', 'scenarios')):
+        check(True, 'repository has Tests\\scenarios (found through --data-dir)')
+    else:
+        section('  (Tests\\scenarios is not on this branch; it comes with test/fakeagent-v2)')
+else:
+    section('  (repository runner not checked)')
+
+
+# ---------------------------------------------------------------------------
+section('[8] privacy rules in the main script')
 check('Start-Transcript' not in main_code, 'no Start-Transcript (its header records user and computer names)')
 check(not re.search(r'Get-ChildItem\s+(-Path\s+)?env:', main, re.I) and 'Environment]::GetEnvironmentVariables' not in main,
       'environment variables are never dumped')
