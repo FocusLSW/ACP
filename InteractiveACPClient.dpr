@@ -219,10 +219,21 @@ begin
         end
         else if Input = '/new' then
         begin
-          Session.Free;
-          Session := Agent.NewSession(WorkDir);
-          Session.OnEvent := OnEventHandler;
-          Writeln('New session: ', Session.SessionId);
+          { Sessions are owned by the agent: close through it (never Free). }
+          try
+            Agent.CloseSession(Session);
+            Session := Agent.NewSession(WorkDir);
+            Session.OnEvent := OnEventHandler;
+            Writeln('New session: ', Session.SessionId);
+          except
+            on E: Exception do
+            begin
+              Writeln('ERROR: /new failed: ', E.Message);
+              { Without a session the loop cannot continue. }
+              if Session = nil then
+                Running := False;
+            end;
+          end;
         end
         else if Input = '/status' then
         begin
