@@ -416,6 +416,9 @@ begin
     case FWriterQueue.PopItem(Line) of
       wrSignaled:
         begin
+          { After DoShutDown, PopItem on an empty queue still returns wrSignaled
+            (with an empty line), and the transport is already closed. }
+          if FStopping then Break;
           try
             FTransport.SendLine(UTF8String(Line));
           except
