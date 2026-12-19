@@ -98,7 +98,8 @@ end;
 
 Sessions are owned by the agent. Do not `Free` a session: call
 `Agent.CloseSession(Session)` to close one early (it is refused while a
-`Prompt` call on that session has not returned), or let `Agent.Free`
+`Prompt` call on that session has not returned; other calls still running on
+it finish first and the object is freed after the last one), or let `Agent.Free`
 release the remaining sessions. Calling `Session.Free` raises
 `EAcpSessionError`.
 

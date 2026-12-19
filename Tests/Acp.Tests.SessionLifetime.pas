@@ -759,6 +759,48 @@ begin
   end;
 end;
 
+procedure Test_Lfs12_RefusedTextPromptLeaksNothing;
+var
+  F: TAgentFixture;
+  S: TAcpSession;
+  Count: Integer;
+  First, Second: string;
+begin
+  { A failed session refuses Prompt(text) before building the request; only
+    FastMM FullDebugMode can see the array the old order leaked. }
+  Count := 0;
+  F := TAgentFixture.Create(TestTempDir, '-');
+  try
+    F.Script.HoldPrompts := True;
+    F.Start;
+    S := F.Agent.NewSession(TestTempDir);
+    Watch(S, @Count);
+    First := Raised(
+      procedure
+      var
+        Prompter: TCall;
+      begin
+        Prompter := TCall.Create(procedure begin S.Prompt('x', 10000).Free; end);
+        WaitUntil(
+          function: Boolean
+          begin
+            Result := CountWrittenMethod(F.Transport, 'session/prompt') >= 1;
+          end, 5000);
+        F.Transport.InjectError('agent died');
+        Prompter.Join;
+        Prompter.Free;
+      end);
+    Check(S.GetState = assFailed, 'the session failed');
+    Second := Raised(procedure begin S.Prompt('again', 300).Free; end);
+    CheckEquals('EAcpSessionError', Second, 'a failed session refuses Prompt');
+    F.Agent.CloseSession(S);
+    CheckEquals(1, Released(Count), 'the refused call left nothing counted');
+    FreeAndNil(F.Agent);
+  finally
+    F.Free;
+  end;
+end;
+
 initialization
   RegisterTest('LFS-01', 'CloseSession while Cancel is in flight: deferred release',
     SUITE_DEFAULT, Test_Lfs01_CancelInFlightDuringClose);
@@ -782,4 +824,6 @@ initialization
     SUITE_DEFAULT, Test_Lfs10_NoUserCodeUnderTheSessionLock);
   RegisterTest('LFS-11', 'close against leaving calls, 200 rounds',
     SUITE_DEFAULT, Test_Lfs11_RaceLoop);
+  RegisterTest('LFS-12', 'a refused text Prompt on a failed session leaks nothing',
+    SUITE_DEFAULT, Test_Lfs12_RefusedTextPromptLeaksNothing);
 end.

@@ -22,12 +22,20 @@ type
     FConfigOptions: TArray<TAcpSessionConfigOption>;
     FConfigOptionsLock: TCriticalSection;
     { Ownership bookkeeping, guarded by the owning agent's FSessionsLock. }
-    FDispatchCount: Integer;   { session/update dispatches in progress }
+    FActiveCount: Integer;     { method calls and session/update dispatches in progress }
     FPromptCount: Integer;     { Prompt calls in progress (not the state: Cancel changes that) }
-    FCloseRequested: Boolean;  { removed from the agent; freed when FDispatchCount drops to 0 }
+    FCloseRequested: Boolean;  { removed from the agent; freed when FActiveCount drops to 0 }
+    FReleaseClaimed: Boolean;  { exactly one thread gets to free a closed session }
     FReleaseAllowed: Boolean;  { set by TAcpAgent right before it frees the session }
     FConstructed: Boolean;     { set at the end of Create; see BeforeDestruction }
     procedure SetState(Value: TAcpSessionState);
+    { Every method that uses the session is bracketed by EnterCall/LeaveCall.
+      After LeaveCall the object may be gone: touch nothing of Self. }
+    procedure EnterCall(RefuseWhenClosed: Boolean);
+    procedure LeaveCall;
+    function ClaimRelease: Boolean;   { caller holds FSessionsLock }
+    procedure EnterPrompt;
+    procedure LeavePrompt;
     function GetConfigOptions: TArray<TAcpSessionConfigOption>;
     procedure UpdateConfigOptions(const NewOptions: TArray<TAcpSessionConfigOption>);
     function RunPrompt(const Prompt: TJSONArray; TimeoutMs: Cardinal): TAcpPromptResult;
@@ -119,7 +127,6 @@ type
     FErrorCount: Integer;
     FStartedOnce: Boolean;
     procedure HandleSessionUpdate(const Params: TJSONObject);
-    procedure EndSessionDispatch(Session: TAcpSession);
     procedure ReleaseSessionObject(Session: TAcpSession);
     procedure HandlePermissionRequest(const Id: TAcpRpcId; const Params: TJSONObject; out Result: TJSONObject);
     procedure SetState(Value: TAcpAgentState);
@@ -138,9 +145,14 @@ type
       to nil. This is a local operation: the session is unregistered (later
       session/update messages for its id are treated as unknown) and the
       object is freed; nothing is sent to the agent (session/close is not
-      used). If a session/update for it is being dispatched at that moment
-      (e.g. when called from its own OnEvent), the free is deferred until
-      that dispatch returns.
+      used). If calls on the session are still running at that moment (Cancel
+      or SetConfigOption on another thread, or a session/update dispatch, e.g.
+      when called from its own OnEvent), CloseSession returns without waiting
+      and the last of them frees the object when it returns.
+
+      While the object is still alive, Prompt, Cancel and SetConfigOption
+      called on it after the close raise EAcpSessionError; GetState and
+      ConfigOptions may still be read.
 
       Raises EAcpSessionError, and leaves Session unchanged, if Session is
       not open on this agent or a Prompt call on it has not returned yet
@@ -152,8 +164,11 @@ type
       public method of TAcpAgent may). Pass only a reference returned by
       NewSession that has not been closed yet: the check compares pointers,
       so a stale reference whose memory was reused by a new session would
-      close that session. After CloseSession, other references to the same
-      session (e.g. one captured in a callback) are dangling. }
+      close that session. The deferred free protects only calls that had
+      already started. After CloseSession, other references to the same
+      session (e.g. one captured in a callback) are dangling: a call that
+      starts after the object has been freed is undefined. As before, calls on
+      a session must have returned before this agent is destroyed. }
     procedure CloseSession(var Session: TAcpSession);
     property InitializeResult: TAcpInitializeResult read FInitializeResult;
     function ProcessId: DWORD;
@@ -227,11 +242,78 @@ begin
   inherited;
 end;
 
+procedure TAcpSession.EnterCall(RefuseWhenClosed: Boolean);
+begin
+  FAgent.FSessionsLock.Enter;
+  try
+    if RefuseWhenClosed and FCloseRequested then
+      raise EAcpSessionError.Create('Session is closed or failed');
+    Inc(FActiveCount);
+  finally
+    FAgent.FSessionsLock.Leave;
+  end;
+end;
+
+function TAcpSession.ClaimRelease: Boolean;
+begin
+  Result := FCloseRequested and (FActiveCount = 0) and not FReleaseClaimed;
+  if Result then
+    FReleaseClaimed := True;
+end;
+
+procedure TAcpSession.LeaveCall;
+var
+  Agent: TAcpAgent;
+  FreeNow: Boolean;
+begin
+  Agent := FAgent;
+  Agent.FSessionsLock.Enter;
+  try
+    Dec(FActiveCount);
+    FreeNow := ClaimRelease;
+  finally
+    Agent.FSessionsLock.Leave;
+  end;
+  { Outside the lock: freeing finalizes OnEvent, which may run user code.
+    The session is no longer in FSessions, so nothing else owns it. }
+  if FreeNow then
+    Agent.ReleaseSessionObject(Self);
+end;
+
+procedure TAcpSession.EnterPrompt;
+begin
+  { CloseSession refuses to close while FPromptCount is not zero. The check
+    and the increments happen under the lock CloseSession uses, so a prompt
+    can neither start on a session that is being closed nor be overtaken by
+    a close. The count is the only reliable "Prompt in progress" signal:
+    Cancel changes the state while Prompt is still waiting. }
+  FAgent.FSessionsLock.Enter;
+  try
+    EnterCall(True);
+    Inc(FPromptCount);
+  finally
+    FAgent.FSessionsLock.Leave;
+  end;
+end;
+
+procedure TAcpSession.LeavePrompt;
+begin
+  FAgent.FSessionsLock.Enter;
+  try
+    Dec(FPromptCount);
+  finally
+    FAgent.FSessionsLock.Leave;
+  end;
+  LeaveCall;
+end;
+
 procedure TAcpSession.SetState(Value: TAcpSessionState);
 begin
   FStateLock.Enter;
   try
-    FState := Value;
+    { Closed is final: a call still in progress must not reopen the state. }
+    if FState <> assClosed then
+      FState := Value;
   finally
     FStateLock.Leave;
   end;
@@ -241,37 +323,29 @@ function TAcpSession.Prompt(const Text: string; TimeoutMs: Cardinal): TAcpPrompt
 var
   PromptArr: TJSONArray;
 begin
-  PromptArr := TJSONArray.Create;
-  PromptArr.Add(TJSONObject.Create
-    .AddPair('type', 'text')
-    .AddPair('text', Text));
-  Result := Prompt(PromptArr, TimeoutMs);
+  { Entered before the array is built, so a refused call leaks nothing. }
+  EnterPrompt;
+  try
+    { RunPrompt would refuse only after the array exists and then leak it. }
+    if (FState = assClosed) or (FState = assFailed) then
+      raise EAcpSessionError.Create('Session is closed or failed');
+    PromptArr := TJSONArray.Create;
+    PromptArr.Add(TJSONObject.Create
+      .AddPair('type', 'text')
+      .AddPair('text', Text));
+    Result := RunPrompt(PromptArr, TimeoutMs);
+  finally
+    LeavePrompt;
+  end;
 end;
 
 function TAcpSession.Prompt(const Prompt: TJSONArray; TimeoutMs: Cardinal): TAcpPromptResult;
 begin
-  { CloseSession refuses to close while FPromptCount is not zero. The check
-    and the increment happen under the lock CloseSession uses, so a prompt
-    can neither start on a session that is being closed nor be overtaken by
-    a close. The count is the only reliable "Prompt in progress" signal:
-    Cancel changes the state while Prompt is still waiting. }
-  FAgent.FSessionsLock.Enter;
-  try
-    if FCloseRequested then
-      raise EAcpSessionError.Create('Session is closed or failed');
-    Inc(FPromptCount);
-  finally
-    FAgent.FSessionsLock.Leave;
-  end;
+  EnterPrompt;
   try
     Result := RunPrompt(Prompt, TimeoutMs);
   finally
-    FAgent.FSessionsLock.Enter;
-    try
-      Dec(FPromptCount);
-    finally
-      FAgent.FSessionsLock.Leave;
-    end;
+    LeavePrompt;
   end;
 end;
 
@@ -349,33 +423,48 @@ end;
 
 procedure TAcpSession.Cancel;
 begin
-  SetState(assCancelling);
-  TInterlocked.Increment(FAgent.FCancelCount);
-  if Assigned(FAgent.FAuditLog) then
-    FAgent.FAuditLog.RecordSessionState(FSessionId, 'cancelling');
-  FAgent.FPeer.SendNotification('session/cancel',
-    TJSONObject.Create.AddPair('sessionId', FSessionId));
-  if Assigned(FAgent.FAuditLog) then
-    FAgent.FAuditLog.RecordCancel(FSessionId);
+  EnterCall(True);
+  try
+    SetState(assCancelling);
+    TInterlocked.Increment(FAgent.FCancelCount);
+    if Assigned(FAgent.FAuditLog) then
+      FAgent.FAuditLog.RecordSessionState(FSessionId, 'cancelling');
+    FAgent.FPeer.SendNotification('session/cancel',
+      TJSONObject.Create.AddPair('sessionId', FSessionId));
+    if Assigned(FAgent.FAuditLog) then
+      FAgent.FAuditLog.RecordCancel(FSessionId);
+  finally
+    LeaveCall;
+  end;
 end;
 
 function TAcpSession.GetState: TAcpSessionState;
 begin
-  FStateLock.Enter;
+  EnterCall(False);      { reading is allowed on a closed, still alive session }
   try
-    Result := FState;
+    FStateLock.Enter;
+    try
+      Result := FState;
+    finally
+      FStateLock.Leave;
+    end;
   finally
-    FStateLock.Leave;
+    LeaveCall;
   end;
 end;
 
 function TAcpSession.GetConfigOptions: TArray<TAcpSessionConfigOption>;
 begin
-  FConfigOptionsLock.Enter;
+  EnterCall(False);
   try
-    Result := FConfigOptions;
+    FConfigOptionsLock.Enter;
+    try
+      Result := FConfigOptions;
+    finally
+      FConfigOptionsLock.Leave;
+    end;
   finally
-    FConfigOptionsLock.Leave;
+    LeaveCall;
   end;
 end;
 
@@ -394,17 +483,22 @@ var
   Params: TJSONObject;
   Response: TJSONObject;
 begin
-  Params := TJSONObject.Create;
-  Params.AddPair('sessionId', FSessionId);
-  Params.AddPair('configId', ConfigId);
-  Params.AddPair('value', Value);
-  Response := FAgent.FPeer.SendRequest('session/set_config_option', Params,
-    FAgent.FConfig.RequestTimeoutMs);
+  EnterCall(True);
   try
-    Result := ParseConfigOptions(Response);
-    UpdateConfigOptions(Result);
+    Params := TJSONObject.Create;
+    Params.AddPair('sessionId', FSessionId);
+    Params.AddPair('configId', ConfigId);
+    Params.AddPair('value', Value);
+    Response := FAgent.FPeer.SendRequest('session/set_config_option', Params,
+      FAgent.FConfig.RequestTimeoutMs);
+    try
+      Result := ParseConfigOptions(Response);
+      UpdateConfigOptions(Result);
+    finally
+      Response.Free;
+    end;
   finally
-    Response.Free;
+    LeaveCall;
   end;
 end;
 
@@ -837,24 +931,6 @@ begin
   Session.Free;
 end;
 
-procedure TAcpAgent.EndSessionDispatch(Session: TAcpSession);
-var
-  FreeNow: Boolean;
-begin
-  FSessionsLock.Enter;
-  try
-    Dec(Session.FDispatchCount);
-    FreeNow := Session.FCloseRequested and (Session.FDispatchCount = 0);
-  finally
-    FSessionsLock.Leave;
-  end;
-  { CloseSession ran while this update was being dispatched and left the
-    free to us. The session is no longer in FSessions, so nothing else can
-    reach it. }
-  if FreeNow then
-    ReleaseSessionObject(Session);
-end;
-
 procedure TAcpAgent.CloseSession(var Session: TAcpSession);
 var
   Target: TAcpSession;
@@ -891,22 +967,24 @@ begin
     FSessions.Remove(SessionId);
     Target.SetState(assClosed);
     Target.FCloseRequested := True;
-    FreeNow := Target.FDispatchCount = 0;
+    FreeNow := Target.ClaimRelease;
   finally
     FSessionsLock.Leave;
   end;
   Session := nil;
-  { From here on only SessionId is used: when FreeNow is False the dispatcher
-    may free Target at any moment. Nothing is sent to the agent, so this
-    never waits and never touches the peer (see the interface comment). }
-
-  if Assigned(FAuditLog) then
-    FAuditLog.RecordSessionState(SessionId, 'closed');
-  if Assigned(FLogger) then
-    FLogger.Log(llInfo, 'Session closed: ' + SessionId);
-
-  if FreeNow then
-    ReleaseSessionObject(Target);
+  { From here on only SessionId is used: when FreeNow is False the last call in
+    progress may free Target at any moment. Nothing is sent to the agent, so
+    this never waits and never touches the peer (see the interface comment). }
+  try
+    if Assigned(FAuditLog) then
+      FAuditLog.RecordSessionState(SessionId, 'closed');
+    if Assigned(FLogger) then
+      FLogger.Log(llInfo, 'Session closed: ' + SessionId);
+  finally
+    { This thread claimed the release; a logger that raises must not lose it. }
+    if FreeNow then
+      ReleaseSessionObject(Target);
+  end;
 end;
 
 procedure TAcpAgent.HandlePermissionRequest(const Id: TAcpRpcId; const Params: TJSONObject; out Result: TJSONObject);
@@ -1038,17 +1116,21 @@ begin
 
   FSessionsLock.Enter;
   try
-    if not FSessions.TryGetValue(SId, Session) then
-    begin
-      if Assigned(FLogger) then
-        FLogger.Log(llWarn, 'Update for unknown session: ' + SId);
-      Exit;
-    end;
-    { Keeps Session alive until EndSessionDispatch, even if CloseSession
-      unregisters it meanwhile. }
-    Inc(Session.FDispatchCount);
+    { Keeps Session alive until LeaveCall, even if CloseSession unregisters
+      it meanwhile. }
+    if FSessions.TryGetValue(SId, Session) then
+      Session.EnterCall(True)
+    else
+      Session := nil;
   finally
     FSessionsLock.Leave;
+  end;
+  if Session = nil then
+  begin
+    { Logged outside the lock: a logger may call back into the agent. }
+    if Assigned(FLogger) then
+      FLogger.Log(llWarn, 'Update for unknown session: ' + SId);
+    Exit;
   end;
 
   try
@@ -1088,7 +1170,7 @@ begin
       end;
     end;
   finally
-    EndSessionDispatch(Session);
+    Session.LeaveCall;
   end;
 end;
 
