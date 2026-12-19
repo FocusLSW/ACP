@@ -45,6 +45,8 @@ type
     FByteByByte: Boolean;
     FUseCrLf: Boolean;
     FFixedSessionId: string;
+    FHoldConfig: Boolean;
+    FHeldConfigIds: TList<string>;
     procedure HandleLine(const ALine: UTF8String);
     procedure Respond(const IdJson, ResultJson: string);
     procedure RespondError(const IdJson: string; Code: Integer; const Msg: string);
@@ -61,6 +63,11 @@ type
     procedure AddPromptUpdate(const UpdateJson: string);
     { Push a session/update notification now. }
     procedure SendSessionUpdate(const SessionId, UpdateJson: string);
+    { session/set_config_option requests are kept until AnswerHeldConfigs. }
+    procedure HoldConfig;
+    function HeldConfigCount: Integer;
+    { Answers every held request, with an error result when AsError. }
+    procedure AnswerHeldConfigs(AsError: Boolean = False);
     { initialize advertises agentCapabilities.sessionCapabilities.close. }
     property AdvertiseSessionClose: Boolean index 0 read GetFlag write SetFlag;
     { session/prompt is never answered (to keep requests pending). }
@@ -269,6 +276,7 @@ begin
   FTransport := Transport;
   FLock := TCriticalSection.Create;
   FPromptUpdates := TList<string>.Create;
+  FHeldConfigIds := TList<string>.Create;
   FTransport.SetOnLineSent(
     procedure(const ALine: UTF8String)
     begin
@@ -282,6 +290,7 @@ begin
     FTransport.SetOnLineSent(nil);
   FTransport := nil;
   FPromptUpdates.Free;
+  FHeldConfigIds.Free;
   FLock.Free;
   inherited;
 end;
@@ -446,6 +455,20 @@ begin
         SendSessionUpdate(Sid, Updates[I]);
       Respond(IdJson, '{"stopReason":"end_turn"}');
     end
+    else if Method = 'session/set_config_option' then
+    begin
+      FLock.Enter;
+      try
+        if FHoldConfig then
+        begin
+          FHeldConfigIds.Add(IdJson);
+          Exit;
+        end;
+      finally
+        FLock.Leave;
+      end;
+      Respond(IdJson, '{"configOptions":[]}');
+    end
     else if Method = 'session/close' then
       Respond(IdJson, '{}')
     else
@@ -453,6 +476,45 @@ begin
   finally
     V.Free;
   end;
+end;
+
+procedure TInProcessAgent.HoldConfig;
+begin
+  FLock.Enter;
+  try
+    FHoldConfig := True;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TInProcessAgent.HeldConfigCount: Integer;
+begin
+  FLock.Enter;
+  try
+    Result := FHeldConfigIds.Count;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TInProcessAgent.AnswerHeldConfigs(AsError: Boolean);
+var
+  Ids: TArray<string>;
+  Id: string;
+begin
+  FLock.Enter;
+  try
+    Ids := FHeldConfigIds.ToArray;
+    FHeldConfigIds.Clear;
+  finally
+    FLock.Leave;
+  end;
+  for Id in Ids do
+    if AsError then
+      RespondError(Id, -32000, 'deliberate config failure')
+    else
+      Respond(Id, '{"configOptions":[]}');
 end;
 
 { TEventRecorder }
