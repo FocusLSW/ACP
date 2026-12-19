@@ -145,14 +145,16 @@ type
       to nil. This is a local operation: the session is unregistered (later
       session/update messages for its id are treated as unknown) and the
       object is freed; nothing is sent to the agent (session/close is not
-      used). If calls on the session are still running at that moment (Cancel
-      or SetConfigOption on another thread, or a session/update dispatch, e.g.
-      when called from its own OnEvent), CloseSession returns without waiting
-      and the last of them frees the object when it returns.
+      used). If calls have registered themselves on the session and not yet
+      returned (Cancel or SetConfigOption on another thread, or a
+      session/update dispatch, e.g. when called from its own OnEvent),
+      CloseSession returns without waiting and the last of them frees the
+      object when it returns.
 
       While the object is still alive, Prompt, Cancel and SetConfigOption
       called on it after the close raise EAcpSessionError; GetState and
-      ConfigOptions may still be read.
+      ConfigOptions may still be read. This is a diagnostic for misuse that
+      happens to hit a live object, not a guarantee (see below).
 
       Raises EAcpSessionError, and leaves Session unchanged, if Session is
       not open on this agent or a Prompt call on it has not returned yet
@@ -164,11 +166,16 @@ type
       public method of TAcpAgent may). Pass only a reference returned by
       NewSession that has not been closed yet: the check compares pointers,
       so a stale reference whose memory was reused by a new session would
-      close that session. The deferred free protects only calls that had
-      already started. After CloseSession, other references to the same
-      session (e.g. one captured in a callback) are dangling: a call that
-      starts after the object has been freed is undefined. As before, calls on
-      a session must have returned before this agent is destroyed. }
+      close that session.
+
+      The deferred free protects only calls that have successfully registered,
+      i.e. taken their count under the agent's lock before this close. It does
+      NOT make the object pointer safe: a thread that has just invoked a method
+      but not yet registered can lose the race with CloseSession, and a call on
+      a dangling reference (e.g. one captured in a callback) is undefined, not
+      reliably refused. The caller must still coordinate its threads so that no
+      new call on a session is started while or after it is closed. As before,
+      calls on a session must have returned before this agent is destroyed. }
     procedure CloseSession(var Session: TAcpSession);
     property InitializeResult: TAcpInitializeResult read FInitializeResult;
     function ProcessId: DWORD;
