@@ -40,14 +40,19 @@ type
   private
     FArmed: Integer;
     FEntered: Integer;
+    FTimedOut: Integer;
+    FHoldMs: Cardinal;
     FOpen: TEvent;
   public
-    constructor Create;
+    constructor Create(HoldMs: Cardinal = 20000);
     destructor Destroy; override;
     procedure Attach(Agent: TAcpAgent);
     procedure Arm;
     procedure Open;
     function WaitEntered(Count: Integer): Boolean;
+    { Calls that left the gate because it was never opened. Such a run did not
+      have the intended interleaving and must not pass. }
+    function TimedOut: Integer;
   end;
 
   { Runs one call on its own thread and records how it ended. }
@@ -109,9 +114,10 @@ begin
   Result := TInterlocked.CompareExchange(Count, 0, 0);
 end;
 
-constructor TCancelGate.Create;
+constructor TCancelGate.Create(HoldMs: Cardinal);
 begin
   inherited Create;
+  FHoldMs := HoldMs;
   FOpen := TEvent.Create(nil, True, False, '');
 end;
 
@@ -131,7 +137,9 @@ begin
          (TInterlocked.CompareExchange(FArmed, 0, 0) = 1) then
       begin
         TInterlocked.Increment(FEntered);
-        FOpen.WaitFor(20000);
+        { Raising here would be swallowed by the peer: record it instead. }
+        if FOpen.WaitFor(FHoldMs) <> wrSignaled then
+          TInterlocked.Increment(FTimedOut);
       end;
     end;
 end;
@@ -156,6 +164,11 @@ begin
     begin
       Result := TInterlocked.CompareExchange(FEntered, 0, 0) >= Count;
     end, 5000);
+end;
+
+function TCancelGate.TimedOut: Integer;
+begin
+  Result := TInterlocked.CompareExchange(FTimedOut, 0, 0);
 end;
 
 constructor TCall.Create(const Body: TProc);
@@ -249,6 +262,7 @@ begin
       Call.Free;
     end;
     Check(Entered, 'Cancel is inside the call');
+    CheckEquals(0, Gate.TimedOut, 'gate held until opened');
     CheckEquals('', CloseResult, 'CloseSession with Cancel in flight');
     Check((S = nil) and Unregistered, 'closed: reference cleared, unregistered');
     CheckEquals(0, WhileHeld, 'session must stay alive while Cancel is in flight');
@@ -332,7 +346,7 @@ begin
     S := F.Agent.NewSession(TestTempDir);
     Watch(S, @Count);
     Call := TCall.Create(procedure begin S.SetConfigOption('model', 'm'); end);
-    HeldReaches(F, 1);
+    Check(HeldReaches(F, 1), 'SetConfigOption is waiting for its answer');
     F.Script.AnswerHeldConfigs(True);
     Call.Join;
     ConfigOutcome := Call.Outcome;
@@ -383,6 +397,7 @@ begin
     Config.Free;
     Cancel.Free;
     Check(Entered, 'both calls in flight');
+    CheckEquals(0, Gate.TimedOut, 'gate held until opened');
     CheckEquals(0, BothHeld, 'alive with two calls in flight');
     CheckEquals(0, OneLeft, 'alive with one call still in flight');
     CheckEquals(1, Released(Count), 'released once by the last call');
@@ -459,7 +474,7 @@ var
   Call: TCall;
   Count: Integer;
   SecondResult, EmptyResult: string;
-  Kept: Boolean;
+  Kept, Entered: Boolean;
 begin
   Count := 0;
   Empty := nil;
@@ -473,7 +488,7 @@ begin
     Watch(S, @Count);
     Gate.Arm;
     Call := TCall.Create(procedure begin Alias.Cancel; end);
-    Gate.WaitEntered(1);
+    Entered := Gate.WaitEntered(1);
     F.Agent.CloseSession(S);
     Second := Alias;
     { Second is never dereferenced by CloseSession: it compares pointers. }
@@ -483,6 +498,8 @@ begin
     Gate.Open;
     Call.Join;
     Call.Free;
+    Check(Entered, 'Cancel is inside the call');
+    CheckEquals(0, Gate.TimedOut, 'gate held until opened');
     CheckEquals('EAcpSessionError', SecondResult, 'second close of the same session');
     Check(Kept, 'a refused close leaves the reference unchanged');
     CheckEquals('', EmptyResult, 'closing nil is a no-op');
@@ -503,7 +520,7 @@ var
   Call: TCall;
   Count, AfterDispatch: Integer;
   CloseResult: string;
-  Delivered: Boolean;
+  Delivered, Entered: Boolean;
 begin
   Count := 0;
   CloseResult := 'callback did not run';
@@ -525,7 +542,7 @@ begin
         end);
       Gate.Arm;
       Call := TCall.Create(procedure begin Alias.Cancel; end);
-      Gate.WaitEntered(1);
+      Entered := Gate.WaitEntered(1);
       F.Script.SendSessionUpdate(Alias.SessionId, AgentMessageChunk('close'));
       F.Script.SendSessionUpdate(Marker.SessionId, AgentMessageChunk('marker'));
       { The reader thread must not wait for the held Cancel. }
@@ -538,6 +555,8 @@ begin
       Gate.Open;
       Call.Join;
       Call.Free;
+      Check(Entered, 'Cancel is inside the call');
+      CheckEquals(0, Gate.TimedOut, 'gate held until opened');
       Check(Delivered, 'reader thread kept running');
       CheckEquals('', CloseResult, 'close from the callback');
       CheckEquals(0, AfterDispatch, 'dispatch ended, Cancel still in flight: alive');
@@ -564,9 +583,11 @@ var
   Call: TCall;
   Count, AfterClose: Integer;
   CloseResult: string;
+  Entered: Boolean;
 begin
   Count := 0;
   Call := nil;
+  Entered := True;
   Logger := THookLogger.Create;
   Keep := Logger;
   Logger.Trigger := 'Session closed';
@@ -585,7 +606,7 @@ begin
     begin
       Gate.Arm;
       Call := TCall.Create(procedure begin Alias.Cancel; end);
-      Gate.WaitEntered(1);
+      Entered := Gate.WaitEntered(1);
     end;
     CloseResult := Raised(procedure begin Agent.CloseSession(S); end);
     AfterClose := Released(Count);
@@ -595,6 +616,8 @@ begin
       Call.Join;
       Call.Free;
     end;
+    Check(Entered, 'Cancel is inside the call');
+    CheckEquals(0, Gate.TimedOut, 'gate held until opened');
     CheckEquals('EInvalidOpException', CloseResult, 'the logger''s exception reaches the caller');
     Check(S = nil, 'the session is closed all the same');
     CheckEquals(Ord(not CallInFlight), AfterClose, 'release at close');
@@ -748,6 +771,7 @@ begin
         Break;
     end;
     Check(Ready, 'synchronisation points reached');
+    CheckEquals(0, Gate.TimedOut, 'gate held until opened');
     CheckEquals(0, Early, 'released while a call was in flight');
     CheckEquals(0, Failed, 'an in-flight call failed');
     CheckEquals(0, Wrong, 'not released exactly once');
@@ -765,6 +789,7 @@ var
   S: TAcpSession;
   Count: Integer;
   First, Second: string;
+  Sent: Boolean;
 begin
   { A failed session refuses Prompt(text) before building the request; only
     FastMM FullDebugMode can see the array the old order leaked. }
@@ -781,7 +806,7 @@ begin
         Prompter: TCall;
       begin
         Prompter := TCall.Create(procedure begin S.Prompt('x', 10000).Free; end);
-        WaitUntil(
+        Sent := WaitUntil(
           function: Boolean
           begin
             Result := CountWrittenMethod(F.Transport, 'session/prompt') >= 1;
@@ -790,6 +815,7 @@ begin
         Prompter.Join;
         Prompter.Free;
       end);
+    Check(Sent, 'the first prompt was in flight');
     Check(S.GetState = assFailed, 'the session failed');
     Second := Raised(procedure begin S.Prompt('again', 300).Free; end);
     CheckEquals('EAcpSessionError', Second, 'a failed session refuses Prompt');
@@ -798,6 +824,30 @@ begin
     FreeAndNil(F.Agent);
   finally
     F.Free;
+  end;
+end;
+
+procedure Test_Lfs13_UnopenedGateIsReported;
+var
+  F: TAgentFixture;
+  Gate: TCancelGate;
+  S: TAcpSession;
+begin
+  { Control for the synchronisation checks above. }
+  Gate := TCancelGate.Create(100);
+  F := TAgentFixture.Create(TestTempDir, '-');
+  try
+    Gate.Attach(F.Agent);
+    F.Start;
+    S := F.Agent.NewSession(TestTempDir);
+    CheckEquals(0, Gate.TimedOut, 'nothing held yet');
+    Gate.Arm;
+    S.Cancel;
+    CheckEquals(1, Gate.TimedOut, 'leaving an unopened gate is recorded');
+    F.Finish;
+  finally
+    F.Free;
+    Gate.Free;
   end;
 end;
 
@@ -826,4 +876,6 @@ initialization
     SUITE_DEFAULT, Test_Lfs11_RaceLoop);
   RegisterTest('LFS-12', 'a refused text Prompt on a failed session leaks nothing',
     SUITE_DEFAULT, Test_Lfs12_RefusedTextPromptLeaksNothing);
+  RegisterTest('LFS-13', 'control: a gate that is never opened is recorded',
+    SUITE_DEFAULT, Test_Lfs13_UnopenedGateIsReported);
 end.
