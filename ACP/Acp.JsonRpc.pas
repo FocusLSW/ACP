@@ -108,6 +108,8 @@ type
 implementation
 
 const
+  { Messages the writer queue holds before a send is rejected. }
+  WRITER_QUEUE_DEPTH = 1024;
   MALFORMED_RESPONSE_PREFIX = 'Malformed JSON-RPC response from agent: ';
 
 { Error code of a JSON-RPC error object. A missing, non-numeric,
@@ -254,7 +256,7 @@ begin
   FHandlerLock := TCriticalSection.Create;
   FRequestHandlers := TDictionary<string, TAcpRequestHandler>.Create;
   FNotificationHandlers := TDictionary<string, TAcpNotificationHandler>.Create;
-    FWriterQueue := TThreadedQueue<string>.Create(1024, 1, INFINITE);
+    FWriterQueue := TThreadedQueue<string>.Create(WRITER_QUEUE_DEPTH, 1, INFINITE);
     FStopping := True;
   FLastActivityTick := Int64(GetTickCount64);
 end;
@@ -806,7 +808,27 @@ begin
     end;
   end;
 
-  FWriterQueue.PushItem(Line);
+  { PushItem reports a full queue (wrTimeout after the 1 ms push timeout) or
+    a shut-down queue (wrAbandoned) through its result, never by raising.
+    Ignoring that result used to drop the line silently while the caller
+    believed it was sent. A successful return now means the line is queued
+    and the writer thread will write it, in call order. The raw-message hook
+    above has already seen the line (it runs first to keep its order against
+    the agent's replies); a rejected line is logged here as not sent. }
+  case FWriterQueue.PushItem(Line) of
+    wrSignaled:
+      ;
+    wrTimeout:
+      begin
+        if Assigned(FLogger) then
+          FLogger.Log(llWarn, 'Writer queue full: message not sent');
+        raise EAcpTransportError.Create(
+          'Writer queue is full (' + IntToStr(WRITER_QUEUE_DEPTH) +
+          ' messages waiting): message not sent');
+      end;
+  else
+    raise EAcpDisconnectedError.Create('Peer is stopping');
+  end;
 end;
 
 function TAcpJsonRpcPeer.SendRequest(const Method: string; Params: TJSONObject; TimeoutMs: Cardinal; HardTimeoutMs: Cardinal): TJSONObject;
