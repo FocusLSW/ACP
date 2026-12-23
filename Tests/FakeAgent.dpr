@@ -7,7 +7,8 @@ program FakeAgent;
 
   Options:
     --mode=<normal|permission|permission_file|permission_file_out|
-            malformed|crash|no-response|stall-stdin|stderr-holder|sleep>
+            malformed|crash|no-response|stall-stdin|stderr-holder|sleep|
+            stderr-late>
     --delay=<ms>               sleep before handling each request
     --response-timeout=<ms>    how long to wait for the client's answer to an
                                agent->client request (default 10000)
@@ -430,6 +431,13 @@ begin
   end;
 end;
 
+procedure StdErrText(const S: AnsiString);
+var
+  Written: DWORD;
+begin
+  WriteFile(GetStdHandle(STD_ERROR_HANDLE), S[1], Length(S), Written, nil);
+end;
+
 procedure ProcessMessage(const Line: string);
 var
   Msg: TJSONObject;
@@ -467,6 +475,11 @@ begin
         GIssuedSessions.Add(SessionId);
         GLastSessionId := SessionId;
         SendLine(BuildSessionNewResponse(Id, SessionId));
+        if GMode = 'stderr-late' then
+        begin
+          Sleep(300);
+          StdErrText('hold me'#10);
+        end;
       end;
     end
     else if Method = 'session/prompt' then

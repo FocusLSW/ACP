@@ -18,6 +18,12 @@ unit Acp.Tests.StopSafety;
     STP-10..11  As STP-06 and STP-08 with real child processes and pipes.
     STP-12      Something else still holds the child's stderr pipe (a
                 grandchild): Stop returns all the same.
+    STP-13..14  Stop or Free from the logger while it logs a stderr line, that
+                is on the stderr reader thread.
+    STP-15      Close of the stdio transport cannot get the writer out: it
+                gives up after its bound and the destructor closes the handle.
+    STP-16      The stderr reader does not end: Stop gives it up, and its pipe
+                is closed when the thread ends.
 
   Only the public API is used, so the same tests run against a build without
   the fix. Lifetimes are observed with counters, never by reading objects that
@@ -38,7 +44,7 @@ uses
   Winapi.Windows,
   Acp.TestFramework, Acp.Types, Acp.Errors, Acp.Events, Acp.Transport,
   Acp.Permissions, Acp.Session, Acp.TestLogger, Acp.SessionTestHarness,
-  Acp.ByteStreamTransport;
+  Acp.ByteStreamTransport, Acp.Logging, Acp.StdioTransport;
 
 const
   HOLD_MS = 45000;        // a held thread gives up after this
@@ -1058,6 +1064,281 @@ begin
   end;
 end;
 
+{ ---- user code on the stderr thread, and the two "give up" branches ---- }
+
+type
+  { Forwards to a recorder; runs Action once, on the logging thread, for the
+    first line that contains Trigger. Destroyed = nobody holds it any more. }
+  THookLogger = class(TInterfacedObject, IAcpLogger)
+  private
+    FInner: ITestLogRecorder;
+    FTrigger: string;
+    FAction: TProc;
+    FArmed: Integer;
+    FDestroyed: TEvent;
+  public
+    constructor Create(const Inner: ITestLogRecorder; const Trigger: string;
+      const Action: TProc; Destroyed: TEvent);
+    destructor Destroy; override;
+    procedure Log(Level: TAcpLogLevel; const Msg: string);
+    procedure SetLogPayloads(Value: Boolean);
+    function GetLogPayloads: Boolean;
+  end;
+
+constructor THookLogger.Create(const Inner: ITestLogRecorder;
+  const Trigger: string; const Action: TProc; Destroyed: TEvent);
+begin
+  inherited Create;
+  FInner := Inner;
+  FTrigger := Trigger;
+  FAction := Action;
+  FArmed := 1;
+  FDestroyed := Destroyed;
+end;
+
+destructor THookLogger.Destroy;
+begin
+  FDestroyed.SetEvent;
+  inherited;
+end;
+
+procedure THookLogger.Log(Level: TAcpLogLevel; const Msg: string);
+begin
+  FInner.Log(Level, Msg);
+  if (Pos(FTrigger, Msg) > 0) and (TInterlocked.Exchange(FArmed, 0) = 1) then
+    FAction();
+end;
+
+procedure THookLogger.SetLogPayloads(Value: Boolean);
+begin
+  FInner.SetLogPayloads(Value);
+end;
+
+function THookLogger.GetLogPayloads: Boolean;
+begin
+  Result := FInner.GetLogPayloads;
+end;
+
+procedure RunFromStderrThread(FreeIt: Boolean);
+var
+  Rec: ITestLogRecorder;
+  Hook: IAcpLogger;
+  Done, Destroyed: TEvent;
+  Agent: TAcpAgent;
+  Action: TProc;
+  Child: THandle;
+  Outcome: string;
+  Caller: TThreadID;
+  Ms: UInt64;
+  Finished: Boolean;
+begin
+  Rec := NewTestLogRecorder;
+  Done := TEvent.Create(nil, True, False, '');
+  Destroyed := TEvent.Create(nil, True, False, '');
+  Outcome := 'not called';
+  Caller := 0;
+  Ms := 0;
+  Child := 0;
+  Finished := False;
+  Action :=
+    procedure
+    var
+      Tick: UInt64;
+    begin
+      Caller := TThread.CurrentThread.ThreadID;
+      Tick := GetTickCount64;
+      try
+        if FreeIt then
+          FreeAndNil(Agent)
+        else
+          Agent.Stop;
+        Outcome := '';
+      except
+        on E: Exception do
+          Outcome := E.ClassName + ': ' + E.Message;
+      end;
+      Ms := GetTickCount64 - Tick;
+      Done.SetEvent;
+    end;
+  Hook := THookLogger.Create(Rec, 'STDERR: hold me', Action, Destroyed);
+  Agent := TAcpAgent.Create(RealConfig('stderr-late'), Hook);
+  try
+    Agent.Start;
+    Child := OpenProcess(SYNCHRONIZE or PROCESS_TERMINATE, False, Agent.ProcessId);
+    Agent.NewSession(TestTempDir);
+    Check(Done.WaitFor(RETURN_BOUND_MS) = wrSignaled, 'the call from the log ran to its end');
+    Finished := True;
+    Writeln('stderr-thread teardown ms=', Ms);
+    Check(Caller <> MainThreadID, 'it ran on another thread');
+    CheckEquals('', Outcome, 'teardown from the stderr thread is allowed');
+    Check(WaitForSingleObject(Child, 5000) = WAIT_OBJECT_0, 'the child process has ended');
+    FreeAndNil(Agent);
+    Hook := nil;
+    Check(Destroyed.WaitFor(5000) = wrSignaled, 'the stderr thread let go of the logger');
+    Rec.CheckNoUnexpectedErrors('agent error log');
+  finally
+    if Child <> 0 then
+      CloseHandle(Child);
+    if Finished then
+    begin
+      Agent.Free;
+      Hook := nil;
+      Destroyed.WaitFor(5000);
+      Done.Free;
+      Destroyed.Free;
+      Action := nil;
+    end;
+  end;
+end;
+
+procedure Test_Stp13_StopFromStderrThread;
+begin
+  RunFromStderrThread(False);
+end;
+
+procedure Test_Stp14_FreeFromStderrThread;
+begin
+  RunFromStderrThread(True);
+end;
+
+procedure Test_Stp15_CloseGivesUpOnWriter;
+var
+  Rec: ITestLogRecorder;
+  Hook: IAcpLogger;
+  Gate: TGate;
+  Destroyed: TEvent;
+  Action: TProc;
+  Transport: IAcpTransport;
+  ReadEnd, WriteEnd, OutRead, OutWrite: THandle;
+  Sender, Closer: TCall;
+  Tick, Ms: UInt64;
+  Avail, Got: DWORD;
+  Buf: array[0..63] of Byte;
+begin
+  Rec := NewTestLogRecorder;
+  Rec.ExpectError('pending write could not be cancelled');
+  Gate := TGate.Create;
+  Destroyed := TEvent.Create(nil, True, False, '');
+  Win32Check(CreatePipe(ReadEnd, WriteEnd, nil, 0));
+  Win32Check(CreatePipe(OutRead, OutWrite, nil, 0));
+  { Holds the writer inside SendLine, where no cancel can reach it. }
+  Action := procedure begin Gate.Hold; end;
+  Hook := THookLogger.Create(Rec, 'SEND ', Action, Destroyed);
+  Transport := TAcpStdioTransport.Create(OutRead, WriteEnd, Hook);
+  Sender := nil;
+  Closer := nil;
+  try
+    Transport.Start;
+    Sender := TCall.Create(procedure begin Transport.SendLine('abc'); end);
+    Check(Gate.WaitEntered, 'the writer is held');
+    Tick := GetTickCount64;
+    Closer := TCall.Create(procedure begin Transport.Close; end);
+    Check(Closer.Joined(15000), 'Close returns although the writer does not leave');
+    Ms := GetTickCount64 - Tick;
+    Writeln('transport close ms=', Ms);
+    CheckEquals('', Closer.Outcome, 'Close does not raise');
+    Check(PeekNamedPipe(ReadEnd, nil, 0, nil, @Avail, nil) and (Avail = 4),
+      'the line was written');
+    Win32Check(ReadFile(ReadEnd, Buf, Avail, Got, nil));
+    Check(PeekNamedPipe(ReadEnd, nil, 0, nil, @Avail, nil),
+      'the write end is left open while the writer is inside');
+    CheckEquals(1, Rec.CountContaining('pending write could not be cancelled'),
+      'giving up is logged');
+    Gate.Open;
+    Check(Sender.Joined(5000), 'the writer finished');
+    FreeAndNil(Sender);
+    FreeAndNil(Closer);
+    Transport := nil;
+    Check(not PeekNamedPipe(ReadEnd, nil, 0, nil, @Avail, nil),
+      'the destructor closes the write end');
+    Rec.CheckNoUnexpectedErrors('transport error log');
+  finally
+    Gate.Open;
+    if Assigned(Sender) then
+      Sender.WaitFor;
+    if Assigned(Closer) then
+      Closer.WaitFor;
+    Sender.Free;
+    Closer.Free;
+    Transport := nil;
+    Hook := nil;
+    CloseHandle(ReadEnd);
+    CloseHandle(OutWrite);
+    Destroyed.Free;
+    Gate.Free;
+    Action := nil;
+  end;
+end;
+
+{ Open pipe handles of this process. }
+function PipeHandles: Integer;
+var
+  H: NativeUInt;
+begin
+  Result := 0;
+  H := 4;
+  while H <= $4000 do
+  begin
+    if GetFileType(THandle(H)) = FILE_TYPE_PIPE then
+      Inc(Result);
+    Inc(H, 4);
+  end;
+end;
+
+procedure Test_Stp16_StopGivesUpOnStderrReader;
+var
+  Rec: ITestLogRecorder;
+  Hook: IAcpLogger;
+  Gate: TGate;
+  Destroyed: TEvent;
+  Action: TProc;
+  Agent: TAcpAgent;
+  Stopper: TCall;
+  Tick, Ms: UInt64;
+  Held, After: Integer;
+begin
+  Rec := NewTestLogRecorder;
+  Gate := TGate.Create;
+  Destroyed := TEvent.Create(nil, True, False, '');
+  Action := procedure begin Gate.Hold; end;
+  Hook := THookLogger.Create(Rec, 'STDERR: hold me', Action, Destroyed);
+  Agent := TAcpAgent.Create(RealConfig('stderr-late'), Hook);
+  Stopper := nil;
+  try
+    Agent.Start;
+    Agent.NewSession(TestTempDir);
+    Check(Gate.WaitEntered, 'the stderr reader is held');
+    Tick := GetTickCount64;
+    Stopper := TCall.Create(procedure begin Agent.Stop; end);
+    Check(Stopper.Joined(RETURN_BOUND_MS), 'Stop returns although the stderr reader is held');
+    Ms := GetTickCount64 - Tick;
+    Writeln('stop with held stderr reader ms=', Ms);
+    CheckEquals('', Stopper.Outcome, 'Stop does not raise');
+    CheckEquals(1, Rec.CountContaining('StdErr reader did not exit'), 'giving up is logged');
+    FreeAndNil(Stopper);
+    FreeAndNil(Agent);
+    Hook := nil;
+    Check(Destroyed.WaitFor(0) <> wrSignaled, 'the held thread still has its logger');
+    Held := PipeHandles;
+    Gate.Open;
+    Check(Destroyed.WaitFor(5000) = wrSignaled, 'the thread has ended and freed itself');
+    After := PipeHandles;
+    CheckEquals(1, Held - After, 'its pipe handle is closed when the thread ends, not before');
+    Rec.CheckNoUnexpectedErrors('agent error log');
+  finally
+    Gate.Open;
+    if Assigned(Stopper) then
+      Stopper.WaitFor;
+    Stopper.Free;
+    Agent.Free;
+    Hook := nil;
+    Destroyed.WaitFor(5000);
+    Destroyed.Free;
+    Gate.Free;
+    Action := nil;
+  end;
+end;
+
 initialization
   RegisterTest('STP-01', 'Stop from OnEvent is refused and tears nothing down',
     SUITE_DEFAULT, Test_Stp01_StopFromOnEvent);
@@ -1083,5 +1364,13 @@ initialization
     SUITE_DEFAULT, Test_Stp11_RealChildrenAreLimited);
   RegisterTest('STP-12', 'a grandchild holding stderr does not hang Stop',
     SUITE_DEFAULT, Test_Stp12_StderrHeldByGrandchild);
+  RegisterTest('STP-13', 'Stop from a log call on the stderr thread',
+    SUITE_DEFAULT, Test_Stp13_StopFromStderrThread);
+  RegisterTest('STP-14', 'Free from a log call on the stderr thread',
+    SUITE_DEFAULT, Test_Stp14_FreeFromStderrThread);
+  RegisterTest('STP-15', 'transport Close gives up on a writer that stays inside',
+    SUITE_DEFAULT, Test_Stp15_CloseGivesUpOnWriter);
+  RegisterTest('STP-16', 'Stop gives up on a stderr reader that does not end',
+    SUITE_DEFAULT, Test_Stp16_StopGivesUpOnStderrReader);
 
 end.
