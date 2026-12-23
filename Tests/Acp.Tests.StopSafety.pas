@@ -28,6 +28,8 @@ unit Acp.Tests.StopSafety;
                 child is force-killed.
     STP-18      Start of a second agent between the pipe creation
                 and the CreateProcess of the first one.
+    STP-20      Free from a callback while another thread is inside Stop.
+    STP-21      A logger raises inside Stop; a second Stop finishes the job.
     STP-19      The stderr reader ends between Stop's give-up and
                 the hand-over of the thread.
 
@@ -1627,6 +1629,132 @@ end;
 
 { ---- the thread ends while Stop is giving it up ---- }
 
+{ STP-20: Free from a callback while another thread is inside Stop. Stop has
+  already taken the peer, so the refusal must not depend on FPeer alone. }
+procedure Test_Stp20_FreeFromCallbackDuringStop;
+var
+  Log: ITestLogRecorder;
+  Agent: TAcpAgent;
+  Session: TAcpSession;
+  Entered, Go, Done: TEvent;
+  Callback: TAcpEventCallback;
+  Prompt, Stopper: TCall;
+  Outcome: string;
+  Armed: Integer;
+  Deadline: UInt64;
+begin
+  Log := NewTestLogRecorder;
+  Entered := TEvent.Create(nil, True, False, '');
+  Go := TEvent.Create(nil, True, False, '');
+  Done := TEvent.Create(nil, True, False, '');
+  Outcome := 'not called';
+  Armed := 1;
+  Agent := TAcpAgent.Create(RealConfig('normal'), Log);
+  Agent.Start;
+  Session := Agent.NewSession(TestTempDir);
+  Callback :=
+    procedure(const Event: TAcpEvent)
+    begin
+      if TInterlocked.Exchange(Armed, 0) <> 1 then
+        Exit;
+      Entered.SetEvent;
+      Go.WaitFor(10000);
+      try
+        Agent.Free;
+        Outcome := 'Free returned';
+      except
+        on E: Exception do
+          Outcome := E.ClassName;
+      end;
+      Done.SetEvent;
+    end;
+  Session.OnEvent := Callback;
+  Prompt := TCall.Create(procedure begin Session.Prompt('hello', 30000).Free; end);
+  Check(Entered.WaitFor(10000) = wrSignaled, 'the reader thread is in OnEvent');
+  Stopper := TCall.Create(procedure begin Agent.Stop; end);
+  Deadline := GetTickCount64 + 5000;
+  while (Agent.GetState <> aasStopping) and (GetTickCount64 < Deadline) do
+    Sleep(5);
+  Check(Agent.GetState = aasStopping, 'Stop is in progress on the other thread');
+  Go.SetEvent;
+  Check(Done.WaitFor(10000) = wrSignaled, 'the callback finished');
+  { A failure from here on leaves everything alone: the agent may be gone, and
+    this test runs in its own process. }
+  CheckEquals('EAcpError', Outcome, 'Free from the callback is refused');
+  Check(Stopper.Joined(30000), 'Stop returns');
+  CheckEquals('', Stopper.Outcome, 'Stop does not raise');
+  Check(Prompt.Joined(10000), 'the waiting Prompt returns');
+  Stopper.Free;
+  Prompt.Free;
+  Agent.Free;
+  Callback := nil;
+  Done.Free;
+  Go.Free;
+  Entered.Free;
+end;
+
+{ STP-21: a logger that raises once inside Stop must not leave an agent that
+  can never be stopped. The child does not read stdin, so only Stop ends it. }
+procedure StopAfterLoggerFailure(const Trigger: string);
+var
+  Rec: ITestLogRecorder;
+  Hook: IAcpLogger;
+  HookObj: THookLogger;
+  Destroyed: TEvent;
+  Agent: TAcpAgent;
+  Child: THandle;
+  Raised: Boolean;
+  Action: TProc;
+begin
+  Rec := NewTestLogRecorder;
+  Destroyed := TEvent.Create(nil, True, False, '');
+  Action := procedure begin raise Exception.Create('logger failed'); end;
+  HookObj := THookLogger.Create(Rec, Trigger, Action, Destroyed);
+  HookObj.Armed := False;
+  Hook := HookObj;
+  Child := 0;
+  Agent := TAcpAgent.Create(RealConfig('stall-stdin'), Hook);
+  try
+    Agent.Start;
+    Child := OpenProcess(SYNCHRONIZE or PROCESS_TERMINATE, False, Agent.ProcessId);
+    Check(Child <> 0, 'the child process is open');
+    Agent.NewSession(TestTempDir);
+    HookObj.Armed := True;
+    Raised := False;
+    try
+      Agent.Stop;
+    except
+      on E: Exception do
+        Raised := E.Message = 'logger failed';
+    end;
+    Check(Raised, Trigger + ': the first Stop passes the logger''s exception on');
+    Agent.Stop;
+    Check(WaitForSingleObject(Child, 5000) = WAIT_OBJECT_0,
+      Trigger + ': the second Stop ends the child');
+    Check(Agent.GetState = aasStopped, Trigger + ': the agent is stopped');
+    FreeAndNil(Agent);
+    Writeln('STP-21 ', Trigger, ': ok');
+  finally
+    if Child <> 0 then
+    begin
+      if WaitForSingleObject(Child, 0) <> WAIT_OBJECT_0 then
+        TerminateProcess(Child, 9);
+      CloseHandle(Child);
+    end;
+    Agent.Free;
+    Hook := nil;
+    Action := nil;
+    Destroyed.Free;
+  end;
+end;
+
+procedure Test_Stp21_StopCanBeRetried;
+begin
+  StopAfterLoggerFailure('Transport closed');
+  StopAfterLoggerFailure('did not exit within');
+  StopAfterLoggerFailure('JSON-RPC peer stopped');
+end;
+
 procedure Test_Stp19_GiveUpRacesThreadEnd;
 begin
   RunGiveUpOnStderrReader(True);
@@ -1671,5 +1799,9 @@ initialization
     SUITE_DEFAULT, Test_Stp18_OverlappingStartKeepsPipesApart);
   RegisterIsolatedTest('STP-19', 'a stderr reader that ends while being given up is freed',
     SUITE_DEFAULT, Test_Stp19_GiveUpRacesThreadEnd);
+  RegisterIsolatedTest('STP-20', 'Free from a callback during Stop is refused',
+    SUITE_DEFAULT, Test_Stp20_FreeFromCallbackDuringStop);
+  RegisterIsolatedTest('STP-21', 'Stop can be retried after a logger failed in it',
+    SUITE_DEFAULT, Test_Stp21_StopCanBeRetried);
 
 end.
