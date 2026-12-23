@@ -77,7 +77,7 @@
 ## 6. 修复后仍存在的限制与其他发现（未修复）
 
 1. 回调中调用 Stop（情况 4 的危险部分）：Stop 会等待自己所在的读线程 10 s。见 DECISIONS D1。
-2. `TAcpJsonRpcPeer.Stop` 的 10 s join 上限：线程被孤立后 Stop 仍会释放 peer，孤立线程随后在已释放的内存上运行。只有回调或 transport 阻塞超过 10 s 时才会发生（包括上一条）。见 DECISIONS D2。
+2. `TAcpJsonRpcPeer.Stop` 的 10 s join 上限：线程被孤立后 Stop 仍会释放 peer，孤立线程随后在已释放的内存上运行。只有回调或 transport 阻塞超过 10 s 时才会发生（包括上一条）。孤立的读线程还会通过注册的闭包用到 Agent、logger、会话对象和用户回调，所以只保留 peer 不足以避免释放后使用；多次超时还会累计泄漏。见 DECISIONS D2。
 3. 重叠的两次 Stop：修复后第二次立即返回（不等待第一次完成），仍属契约之外。见 DECISIONS D3。
 4. `peer.FStopping`、`TAcpAgent.FState` 是无锁普通字段；在 x86/x64 上的实际可见性没有问题，但没有显式内存屏障。没有改动。
 5. 与 Stop 竞争的 Prompt 结束后会话状态变为 failed（旧行为，未改）。

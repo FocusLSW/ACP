@@ -1,7 +1,7 @@
 # evidence
 
 `linux/` holds the output of `python3 -I tools/regress/run_linux_checks.py`
-run on candidate commit 275aba2f6f9ac94ddcaa36b95d22e79b7004a2c6 with a
+run on candidate commit ee6718e9173de0ad931e79e881b9b8562334e5a7 with a
 clean work tree, in a Linux container without Delphi or Windows:
 `commands.json` (machine-readable command index: argv, cwd, UTC start and
 end, duration, exit code, timeout flag, log, input commit) and one log per

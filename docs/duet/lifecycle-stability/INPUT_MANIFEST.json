@@ -1,10 +1,10 @@
 {
  "schema": "acp-input-manifest/1",
  "phase": "pre",
- "collected_utc": "2026-12-23T02:04:38.950080+00:00",
- "note": "source manifest of candidate commit 275aba2 taken in the Linux environment that wrote it; no Delphi binaries exist here, so the binaries list is empty and every executable hash is NOT_RUN",
+ "collected_utc": "2026-12-23T02:15:38.488863+00:00",
+ "note": "source manifest of candidate commit ee6718e taken in the Linux environment that wrote it; no Delphi binaries exist here, so the binaries list is empty and every executable hash is NOT_RUN",
  "git": {
-  "head": "275aba2f6f9ac94ddcaa36b95d22e79b7004a2c6",
+  "head": "ee6718e9173de0ad931e79e881b9b8562334e5a7",
   "clean": true
  },
  "sources": [
@@ -220,8 +220,8 @@
   },
   {
    "path": "Tests/Acp.Tests.PromptStop.pas",
-   "sha256": "e4ea736ef6f03e7e330e028289f153c9dc2e5b974b318ae4f6a9e6f8cb579570",
-   "size": 36550
+   "sha256": "3661525600784cf1790982284b297309d724d98f7765337b7b2c9799ad671be2",
+   "size": 36893
   },
   {
    "path": "Tests/Acp.Tests.RunSummary.pas",

@@ -6,7 +6,7 @@
 
 ```sh
 git clone https://github.com/FocusLSW/ACP acp && cd acp
-git checkout 275aba2f6f9ac94ddcaa36b95d22e79b7004a2c6
+git checkout ee6718e9173de0ad931e79e881b9b8562334e5a7
 python3 -I tools/regress/run_linux_checks.py --out-dir /tmp/acp-linux-checks
 echo $?
 ```
@@ -16,12 +16,15 @@ echo $?
 - 预期：13 条命令全部 `exit_code: 0`，脚本退出码 0。与 `docs/duet/lifecycle-stability/evidence/linux/commands.json` 对照（时间和耗时会不同）。
 - 解释：这些都是源码检查、Python 自检和模型，**没有编译或运行任何 Delphi 代码**。
 
-## B. Windows：编译与定向红绿（需要 Delphi 12 命令行编译器；FullDebug 还需要 FastMM4）
+## B. Windows：编译与定向红绿
+
+红版本用分支 `duet/lifecycle-stability-red` 的 `5ff349e19e00444de10e02509b506451b676b423`：它是 `2decb27`（新测试、无产品修复）加上与绿版本相同的测试编译修补。不要再用 `2decb27` 本身做红：它的测试不能编译（E2010），那样得到的“失败”是编译错误，不是目标缺陷。红绿两侧的测试完全相同，可用 `git diff 5ff349e ee6718e -- Tests AcpTestSuite.dpr` 确认输出为空。
+（需要 Delphi 12 命令行编译器；FullDebug 还需要 FastMM4）
 
 每个配置分别做。下面以 Win64 Debug 为例；FullDebug 加 `-Configuration FullDebug -FastMM4Dir <FastMM4 目录>`；Win32 加 `-Platform Win32`。
 
 ```bat
-git clone https://github.com/FocusLSW/ACP acp-red && cd acp-red && git checkout 2decb27
+git clone https://github.com/FocusLSW/ACP acp-red && cd acp-red && git checkout 5ff349e19e00444de10e02509b506451b676b423
 python -I tools\regress\hash_inputs.py --repo . --phase pre --out C:\acpval\red-manifest-source.json
 tools\windows\validate.cmd -Suites default -OutDir C:\acpval\red-win64-debug
 python -I tools\regress\hash_inputs.py --repo . --phase pre --bin C:\acpval\red-win64-debug\bin --out C:\acpval\red-manifest-pre.json
@@ -37,7 +40,7 @@ python -I tools\regress\hash_inputs.py --repo . --phase post --bin C:\acpval\red
 - 若红失败的原因是编译错误、找不到测试数据或测试自身超时，这次红无效。
 - `red-manifest-pre.json` 与 `red-manifest-post.json` 中 `binaries` 的 SHA-256 必须一致，否则这次运行用的不是事前记录的字节。
 
-绿：同样的步骤，提交换成候选提交 `275aba2f6f9ac94ddcaa36b95d22e79b7004a2c6`（或之后只含文档的提交），目标测试换成 `PSL-01 PSL-02 PSL-03 PSL-04 PSL-05 PSL-06 PSL-07 PSL-08 WQ-01 WQ-02 WQ-03 WQ-04 WQ-05 WQ-06 WQ-07 WQ-08`，预期全部 PASS。
+绿：同样的步骤，提交换成候选提交 `ee6718e9173de0ad931e79e881b9b8562334e5a7`（或之后只含文档的提交），目标测试换成 `PSL-01 PSL-02 PSL-03 PSL-04 PSL-05 PSL-06 PSL-07 PSL-08 WQ-01 WQ-02 WQ-03 WQ-04 WQ-05 WQ-06 WQ-07 WQ-08`，预期全部 PASS。
 
 ## C. Windows：完整回归与逐项比较
 
@@ -46,9 +49,9 @@ rem 基点：输入分支 HEAD
 git -C <base-clone> checkout 29fa7960c92b69bb3282280b8108c6dab4c3eea8
 <base-clone>\tools\windows\validate.cmd -OutDir C:\acpval\base-win64-debug
 rem 候选
-git -C <cand-clone> checkout 275aba2f6f9ac94ddcaa36b95d22e79b7004a2c6
+git -C <cand-clone> checkout ee6718e9173de0ad931e79e881b9b8562334e5a7
 <cand-clone>\tools\windows\validate.cmd -OutDir C:\acpval\cand-win64-debug
-python -I <cand-clone>\tools\regress\compare_runs.py --baseline C:\acpval\base-win64-debug --candidate C:\acpval\cand-win64-debug --known <cand-clone>\tools\regress\known-failures.json --base-commit 29fa7960c92b69bb3282280b8108c6dab4c3eea8 --candidate-commit 275aba2f6f9ac94ddcaa36b95d22e79b7004a2c6 --json-out C:\acpval\cmp-win64-debug.json
+python -I <cand-clone>\tools\regress\compare_runs.py --baseline C:\acpval\base-win64-debug --candidate C:\acpval\cand-win64-debug --known <cand-clone>\tools\regress\known-failures.json --base-commit 29fa7960c92b69bb3282280b8108c6dab4c3eea8 --candidate-commit ee6718e9173de0ad931e79e881b9b8562334e5a7 --json-out C:\acpval\cmp-win64-debug.json
 echo %ERRORLEVEL%
 ```
 
