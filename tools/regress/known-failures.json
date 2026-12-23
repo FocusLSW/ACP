@@ -1,0 +1,10 @@
+{
+ "schema": "acp-known-failures/1",
+ "_comment": "Failures that existed before this branch, per configuration (platform/configuration as in environment.json). Every entry needs an explicit configs list: a listing for one configuration never covers another. Source: DUET_HANDOFF.md (Win64 Debug: FA2-S05; Win64 FullDebug and Win32 Debug: T23 and FA2-S05). Not re-verified by the author of this file. LFS-13 is NOT listed: its intermittent failure must stay visible. A memory fault (AV, invalid pointer, out of memory) is never exempted by compare_runs.py, listed or not.",
+ "entries": [
+  {"id": "FA2-S05", "status": "FAIL", "configs": ["Win64/Debug", "Win64/FullDebug", "Win32/Debug"],
+   "reason": "pre-existing failure recorded in DUET_HANDOFF.md for these three configurations; root cause not part of this task"},
+  {"id": "T23", "status": "FAIL", "configs": ["Win64/FullDebug", "Win32/Debug"],
+   "reason": "pre-existing failure recorded in DUET_HANDOFF.md (release blocker T23 stays tracked); not seen in Win64 Debug"}
+ ]
+}
