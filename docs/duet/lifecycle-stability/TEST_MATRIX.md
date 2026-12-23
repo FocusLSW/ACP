@@ -1,6 +1,6 @@
 # 测试矩阵
 
-> 当前权威结果：见 [REPORT.md](REPORT.md)、[STATUS.json](STATUS.json) 和 [Windows复核摘要](evidence/windows-d1d2-summary.json)。当前代码 e433300，复核输入58b9e83，红0fbaa53。以下既有逐轮表格保留为历史；旧候选的NOT_RUN不表示当前Windows未运行。当前全量比较仍为REGRESSION。
+> 当前权威结果：见 [REPORT.md](REPORT.md)、[STATUS.json](STATUS.json) 和 [Windows复核摘要](evidence/windows-d1d2-summary.json)。当前代码见第 9 节（绿 `ddbba75`，红 `87d6e2b`）；独立复核只覆盖到 `58b9e83`。以下既有逐轮表格保留为历史；旧候选的NOT_RUN不表示当前Windows未运行。当前全量比较仍为REGRESSION。
 
 状态值：PASS、FAIL、SKIP、NOT_RUN、BLOCKED。只有实际执行并保存了证据的格子才能写 PASS 或 FAIL。
 
@@ -153,3 +153,46 @@ STP-09、STP-12 发现两个产品缺陷，红绿两版原本都有：同步管�
 ## 8. 补测未覆盖分支（2026-12-23）
 
 绿 `53cbe16`，红 `e4ee3ba`，产品代码未改。新增 STP-13..16（stderr 线程上 Stop/Free；两个放弃关闭分支）。预期与实测一致，详见 VERIFICATION_HANDOFF.md。
+
+## 9. 收紧测试与两个产品缺陷（2026-12-23）
+
+绿 `ddbba75`，红 `87d6e2b`，两侧测试相同。测试提交：绿 `6705918`，红 `b14d1c0`。
+
+测试改动：STP-09 在写 I/O 处断言错误码 995；STP-12 只验证取消挂起的读；STP-16 改用复制子进程句柄判断读端是否关闭，强制隔离，等待与清理都有上限。新增 STP-17..19。
+
+| 用例 | 场景 | 绿 | 红 |
+|---|---|---|---|
+| STP-17 | 写线程停在用户日志器内 | Stop 22.0 s 返回，子进程被强制终止（退出码 1） | Stop 10.1 s 返回，子进程正常退出（0） |
+| STP-18 | 两个 agent 的 Start 交叠 | 各子进程只继承自己的管道（修复后 4.2 s 通过） | 失败 |
+| STP-19 | stderr 读线程恰在放弃过程中结束 | 线程对象与读端都释放（修复后 6.4 s 通过） | 失败 |
+
+STP-18、STP-19 在修复前的绿版（`6705918`）上同样失败，是两个真实缺陷：
+
+- `CreateProcess` 继承了进程内所有可继承句柄，另一个 agent 的子进程会持有本 agent 的管道。修复：用 `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` 只继承本次启动的三个句柄。宿主程序里其他开启继承的 `CreateProcess` 调用不受此约束。
+- 放弃 stderr 读线程时靠事后设置 `FreeOnTerminate`，线程若恰好已结束就泄漏。修复：`Stop` 与线程各做一次原子计数，后到者负责释放。
+
+STP-17 说明在这一场景下绿版比红版慢约 12 s，并且要强制终止子进程。
+
+结果（通过/失败/跳过）：
+
+| 版本 | Win64 Debug | Win64 FullDebug | Win32 Debug |
+|---|---|---|---|
+| 绿 | 165/3/1 | 165/3/1 | 164/4/1 |
+| 红 | 142/26/1 | 142/26/1 | 141/27/1 |
+| 基点 | 133/3/1 | 133/3/1 | 132/4/1 |
+
+- 绿失败：FA2-S05、FA2-P04、FA2-P01（本轮 FullDebug 通过）、T23（FullDebug、Win32）；跳过 T22。
+- 定向（STP-09..19 三次，其余 PSL/WQ/STP 一次）：绿 180/180，无 FastMM 日志，退出码全 0；红 57 通过、123 失败。
+- 压力 PSL-10..13：绿 12/12；红各配置 PSL-10、PSL-11 中有 1 至 2 项失败。
+- 九次全量运行后均无残留进程；定向与压力前后二进制哈希不变。
+- `compare_runs.py` 三配置仍为 REGRESSION，阻塞项只有 T22（两侧跳过）和 T23（FullDebug、Win32，两侧失败）。
+- 上一轮红版 Win32 比另两个配置多出的一项失败是 T23；基点和绿版在 Win32、FullDebug 上同样失败。
+
+`Stop` 耗时上限（读代码相加，默认 `ShutdownTimeoutMs`）：关闭 5 s + 读线程 10 s + 写线程 10 s + 二次关闭 5 s + 等子进程（默认值仅 5 ms） + 终止后 3 s + stderr 5 s，约 43 s。用户日志器和回调内的时间不计在内，没有上限。超过等待时限时子进程会被强制终止。
+
+未修与未测：
+
+- `SendLine` 在读取 `GetLastError` 之前调用了会写日志的 `SetState`，日志器可能改写错误码（读代码得出，未测）。
+- 直接使用 `TAcpJsonRpcPeer` 时，`Destroy` 仍有与 STP-19 同类的竞争。
+- 单元 finalization 与 DLL 卸载未测。建议先定支持范围：仅支持在进程正常退出前停掉所有 agent；不支持在仍有保留线程时卸载含本库的 DLL。此范围待所有者确认。
+

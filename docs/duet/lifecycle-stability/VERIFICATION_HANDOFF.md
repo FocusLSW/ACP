@@ -9,9 +9,9 @@
 | 项 | 提交 |
 |---|---|
 | 基点 | `29fa7960c92b69bb3282280b8108c6dab4c3eea8` |
-| 绿分支 `duet/lifecycle-stability`，本轮测试 | `53cbe16e1782eff2dd576d53ebad44f9e3ec8476`（之后只改文档） |
-| 绿产品代码最后改动 | `4b9f09dfc1384501234c70fb4f7ef2dab7e4dd8b` |
-| 红分支 `duet/lifecycle-stability-red` | `e4ee3ba7d17aa639e7517a2f1b5a4d539daef5f0` |
+| 绿分支 `duet/lifecycle-stability`，本轮测试 | `ddbba75b817cedc48889315c93cfed4756962011`（之后只改文档） |
+| 绿产品代码最后改动 | `ddbba75b817cedc48889315c93cfed4756962011` |
+| 红分支 `duet/lifecycle-stability-red` | `87d6e2b738255e94916c6e52348e51a745cd2dab` |
 
 红绿 `Tests/` 与 `AcpTestSuite.dpr` 一致；红版不含任何产品修复。环境：Windows，Delphi 12（dcc32/dcc64）。三配置：Win64 Debug、Win64 FullDebug、Win32 Debug。
 
@@ -50,7 +50,13 @@
 - STP-16：stderr 读线程被日志器挂住。绿：`Stop` 约 5 s 返回、记警告、线程结束时才关管道（用本进程管道句柄计数观察）。
 - 预期与实测一致：绿通过；红失败。红版没有这两个分支，**失败只说明行为不同，不是缺陷证据**。
 
-## 3. 最新三配置结果（绿 `53cbe16`，红 `e4ee3ba`）[自测]
+### C8 子进程句柄继承与放弃线程时的泄漏（`ddbba75`，`ACP/Acp.Process.pas`）[自测]
+- STP-17..19 的场景、红绿结果和修复方式见 TEST_MATRIX.md 第 9 节。
+- STP-09、STP-12、STP-16 在本轮收紧过。
+
+## 3. 当前三配置结果（绿 `ddbba75`，红 `87d6e2b`）[自测]
+
+见 TEST_MATRIX.md 第 9 节。下表及其说明是上一轮（绿 `53cbe16`，红 `e4ee3ba`）的历史记录。
 
 | 版本 | Win64 Debug | Win64 FullDebug | Win32 Debug |
 |---|---|---|---|
@@ -94,11 +100,17 @@ python -I tools\regress\compare_runs.py --baseline <基点输出> --candidate <�
 | r5/compare-win32-debug.json | 7eb2204880683b1a |
 | r3/lfs13-base-win64.log | 2b2f4b94bc21b15d |
 | r3/lfs13-green-win64.log | d4491e58f8041040 |
+| r7/targeted/results.jsonl | 3679755d549dd82f |
+| r7/stress/results.jsonl | 93d7e32952bea97e |
+| r7/cmp-win32-debug.json | 77f6d84be66dba9e |
+| r7/cmp-win64-debug.json | 0a78d0460864bab4 |
+| r7/cmp-win64-fulldebug.json | 4e333cdaea0f50db |
 
 ## 6. 未覆盖或未核实
 
-- `4b9f09d` 与 `53cbe16` 没有独立复核。
-- 放弃线程时，若线程恰好在超时判断和设置 `FreeOnTerminate` 之间结束，线程对象和句柄可能泄漏（读代码得出，未测，沿用原有写法）。
+- `4b9f09d` 及之后的所有改动没有独立复核。
+- `TAcpProcess` 的放弃线程泄漏已修（STP-19）；直接使用 `TAcpJsonRpcPeer` 时同类竞争仍在。
+- `SendLine` 记录的写错误码可能被日志器改写（读代码得出，未测）。
 - 单元 finalization 与 DLL 卸载时的回收路径未验证；DLL 卸载时仍有线程在跑可能崩溃（推断）。
 - 直接使用 `TAcpJsonRpcPeer` 且线程未结束时释放，无保护。
 - 回调指向的外部对象（窗体、裸对象、非引用计数 logger 目标）不受保护；线程永不结束时保留到进程退出。
@@ -107,6 +119,6 @@ python -I tools\regress\compare_runs.py --baseline <基点输出> --candidate <�
 ## 7. 建议复核重点
 
 1. `Close` 取消循环与 `SendLine` 的交错，以及放弃分支恢复句柄后与析构的关系。
-2. `TAcpProcess.Stop` 中 `FClosePipeOnDestroy`/`FreeOnTerminate` 的顺序。
-3. STP-16 的句柄计数方法是否可靠。
-4. 在独立环境重跑 STP-09、STP-12 的红绿对照。
+2. stderr 读线程的两方原子计数释放（`GiveUp` 与 `Execute`），以及句柄列表启动代码。
+3. STP-16 用复制句柄判断读端关闭、STP-18 用日志挂点制造交叠是否可靠。
+4. 在独立环境重跑 STP-09..19 的红绿对照。

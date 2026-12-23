@@ -2,7 +2,7 @@
   "schema": "acp-duet-task-status/1",
   "task": "lifecycle-stability (DUET_NEXT_TASK.md)",
   "task_status": "PARTIAL",
-  "task_status_basis": "D1/D2 implementation and targeted Windows checks passed; full comparison remains REGRESSION, owner decisions and validation gaps remain.",
+  "task_status_basis": "D1/D2, stuck-pipe, handle-inheritance and give-up-race fixes pass targeted Windows checks; full comparison remains REGRESSION, independent review covers 58b9e83 only.",
   "release_status": "NO-GO",
   "regression_verdict": "REGRESSION",
   "input": {
@@ -11,20 +11,21 @@
   },
   "output": {
     "branch": "duet/lifecycle-stability",
-    "candidate_code_commit": "4b9f09dfc1384501234c70fb4f7ef2dab7e4dd8b",
+    "candidate_code_commit": "ddbba75b817cedc48889315c93cfed4756962011",
     "reviewed_commit": "58b9e830d3fc93ef47e8b48d009885f5bd643cb2",
     "red_branch": "duet/lifecycle-stability-red",
-    "red_commit": "e4ee3ba7d17aa639e7517a2f1b5a4d539daef5f0",
+    "red_commit": "87d6e2b738255e94916c6e52348e51a745cd2dab",
     "fix_commits": [
       "a5c8303",
       "7e1e143",
       "ea03efd",
-      "4b9f09d"
+      "4b9f09d",
+      "ddbba75"
     ],
     "test_cleanup_commit": "e433300",
     "after_candidate": "documentation only",
-    "reviewed_commit_note": "independent review covers 58b9e83 only, not 4b9f09d",
-    "test_head_commit": "53cbe16e1782eff2dd576d53ebad44f9e3ec8476"
+    "reviewed_commit_note": "independent review covers 58b9e83 only; later changes are executor-tested only",
+    "test_head_commit": "ddbba75b817cedc48889315c93cfed4756962011"
   },
   "environment": {
     "windows_validation": "Windows, Delphi 12 dcc32/dcc64",
@@ -126,6 +127,29 @@
       "id": "T22",
       "status": "SKIP",
       "note": "not accepted as passing; not exempted by comparison"
+    },
+    {
+      "id": "executor-ddbba75-targeted",
+      "independent_rerun": false,
+      "commit": "ddbba75",
+      "status": "PASS",
+      "per_configuration": "60/60 green (STP-09..19 x3, other PSL/WQ/STP x1)",
+      "total": "180/180",
+      "red": "57 pass, 123 expected failures"
+    },
+    {
+      "id": "executor-ddbba75-stress",
+      "independent_rerun": false,
+      "commit": "ddbba75",
+      "status": "PASS",
+      "per_configuration": "4/4"
+    },
+    {
+      "id": "executor-ddbba75-full",
+      "independent_rerun": false,
+      "commit": "ddbba75",
+      "status": "REGRESSION",
+      "blockers": "T22 skip on both sides; T23 memory fault on both sides (FullDebug, Win32)"
     }
   ],
   "decisions": {
@@ -137,14 +161,16 @@
     },
     "D2": {
       "implementation": "implemented",
-      "targeted_validation": "PASS (simulated transport)",
+      "targeted_validation": "PASS (simulated transport and real child process)",
       "review_recommendation": "phase acceptance limited to tested scope",
       "owner_confirmation": "PENDING",
       "start_refusal_threshold": 4,
       "strict_global_backlog_limit": false,
       "remaining": [
         "external callback targets not protected",
-        "threads may never exit"
+        "threads may never exit",
+        "finalization and DLL unload: support scope undefined, not tested",
+        "direct TAcpJsonRpcPeer users keep a release race"
       ]
     }
   },
@@ -157,7 +183,8 @@
     "D6 resource threshold calibration",
     "D7 Release configuration",
     "D8 existing release blockers",
-    "D9 PR decision"
+    "D9 PR decision",
+    "finalization/DLL unload support scope"
   ],
   "evidence": [
     "VERIFICATION_HANDOFF.md",

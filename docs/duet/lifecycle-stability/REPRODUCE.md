@@ -43,7 +43,9 @@ python -I tools\regress\hash_inputs.py --repo . --phase post --bin C:\acpval\red
 - 若红失败的原因是编译错误、找不到测试数据或测试自身超时，这次红无效。
 - `red-manifest-pre.json` 与 `red-manifest-post.json` 中 `binaries` 的 SHA-256 必须一致，否则这次运行用的不是事前记录的字节。
 
-绿：同样的步骤，提交换成候选提交 `e433300765234c0f504cd9692bf2099dfa6d1ee2`（或之后只含文档的提交，例如58b9e83），目标测试换成 `PSL-01 PSL-02 PSL-03 PSL-04 PSL-05 PSL-06 PSL-07 PSL-08 PSL-09 WQ-01 WQ-02 WQ-03 WQ-04 WQ-05 WQ-06 WQ-07 WQ-08 WQ-09 WQ-10 STP-01 STP-02 STP-03 STP-04 STP-05 STP-06 STP-07 STP-08`，预期全部 PASS。
+当前版本：红 `87d6e2b738255e94916c6e52348e51a745cd2dab`，绿 `ddbba75b817cedc48889315c93cfed4756962011`（或之后只含文档的提交）。红目标另加 `STP-09 STP-10 STP-11 STP-12 STP-15 STP-16 STP-17 STP-18 STP-19`（STP-13、STP-14 红绿都通过）。上面列出的文本预期只覆盖较早的用例，其余见 TEST_MATRIX.md 第 7 至 9 节。
+
+绿：同样的步骤，提交换成上述绿提交，目标测试换成 `PSL-01 PSL-02 PSL-03 PSL-04 PSL-05 PSL-06 PSL-07 PSL-08 PSL-09 WQ-01 WQ-02 WQ-03 WQ-04 WQ-05 WQ-06 WQ-07 WQ-08 WQ-09 WQ-10 STP-01 STP-02 STP-03 STP-04 STP-05 STP-06 STP-07 STP-08 STP-09 STP-10 STP-11 STP-12 STP-13 STP-14 STP-15 STP-16 STP-17 STP-18 STP-19`，预期全部 PASS。
 
 ## C. Windows：完整回归与逐项比较
 
@@ -52,14 +54,14 @@ rem 基点：输入分支 HEAD
 git -C <base-clone> checkout 29fa7960c92b69bb3282280b8108c6dab4c3eea8
 <base-clone>\tools\windows\validate.cmd -OutDir C:\acpval\base-win64-debug
 rem 候选
-git -C <cand-clone> checkout e433300765234c0f504cd9692bf2099dfa6d1ee2
+git -C <cand-clone> checkout ddbba75b817cedc48889315c93cfed4756962011
 <cand-clone>\tools\windows\validate.cmd -OutDir C:\acpval\cand-win64-debug
-python -I <cand-clone>\tools\regress\compare_runs.py --baseline C:\acpval\base-win64-debug --candidate C:\acpval\cand-win64-debug --known <cand-clone>\tools\regress\known-failures.json --base-commit 29fa7960c92b69bb3282280b8108c6dab4c3eea8 --candidate-commit e433300765234c0f504cd9692bf2099dfa6d1ee2 --json-out C:\acpval\cmp-win64-debug.json
+python -I <cand-clone>\tools\regress\compare_runs.py --baseline C:\acpval\base-win64-debug --candidate C:\acpval\cand-win64-debug --known <cand-clone>\tools\regress\known-failures.json --base-commit 29fa7960c92b69bb3282280b8108c6dab4c3eea8 --candidate-commit ddbba75b817cedc48889315c93cfed4756962011 --json-out C:\acpval\cmp-win64-debug.json
 echo %ERRORLEVEL%
 ```
 
 - 基点上没有 PSL-*、WQ-07、WQ-08：它们是“新测试”，`compare_runs.py` 要求它们在候选上 PASS，不会因基线缺失而忽略。
-- 预期 verdict：`NO_REGRESSION_WITH_RETAINED`（FA2-S05 等按配置保留），**不是** “全部通过”。`ALL_PASS` 只有在没有任何保留失败时出现。
+- 当前版本实测 verdict 为 `REGRESSION`，原因见下面的更正。预期 verdict（原稿）：`NO_REGRESSION_WITH_RETAINED`（FA2-S05 等按配置保留），**不是** “全部通过”。`ALL_PASS` 只有在没有任何保留失败时出现。
 - 更正（第四版实际运行）：上一条预期在两种情况下达不到，比较会判 `REGRESSION`（退出码 1）。① Win64 FullDebug 和 Win32 Debug：T23 的失败消息含内存错误，`compare_runs.py` 对内存错误和 FastMM 日志一律不豁免，即使列在 `known-failures.json` 中。② 账户不能创建符号链接时：T22 在基点和候选都是 SKIP，但它不在 `known-failures.json` 中。此时逐条查看 `BLOCK` 项是否在基点上同样存在；不要为此改脚本或已知失败清单。
 - 若 LFS-13 失败：保留 `results\runs\default\` 下的日志，单独判断是否与本轮改动相关；它不在 `known-failures.json` 中，比较会判 REGRESSION。
 - 对 Win64 FullDebug、Win32 Debug 重复，基点和候选必须是同一配置。
