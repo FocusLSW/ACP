@@ -450,9 +450,14 @@ var
   Entered, StopReturned, CallReturned, EarlyFree: Boolean;
   FreedWhileHeld, FreedAfter, SecondStopFreed: Integer;
   Outcome, StopOutcome: string;
+  HookProc: TAcpRawMessageEvent;
 begin
   Gate := THoldGate.Create(HeldMatch(Kind));
-  Rig := TRig.Create(Gate.Hook);
+  { Call Hook explicitly and keep its result in a variable of the method
+    reference type: passing "Gate.Hook" directly makes the compiler treat it
+    as a method pointer (E2010). }
+  HookProc := Gate.Hook();
+  Rig := TRig.Create(HookProc);
   Call := nil;
   Stopper := nil;
   EarlyFree := False;
@@ -802,12 +807,14 @@ var
   S: TAcpSession;
   Call: TCallThread;
   Parked: Boolean;
+  HookProc: TAcpRawMessageEvent;
 begin
   Result := '';
   Parked := False;
   Gate := THoldGate.Create(HeldMatch(hkPrompt));
+  HookProc := Gate.Hook();   // see RunHeldCallAgainstStop (E2010)
   if Kind = 2 then
-    Rig := TRig.Create(Gate.Hook)
+    Rig := TRig.Create(HookProc)
   else
     Rig := TRig.Create;
   Call := nil;
