@@ -172,6 +172,8 @@ type
     FPeerClosed: Boolean;
     FRetiredPeer: TAcpJsonRpcPeer;
     FStopClaimed: Boolean;
+    { The peer Stop has taken and not yet disposed of. }
+    FStoppingPeer: TAcpJsonRpcPeer;
     { Set when Stop had to leave a peer thread running; see AbandonedAgents.
       FRetiredPeer then holds that peer until the agent is released. }
     FAbandoned: Boolean;
@@ -682,10 +684,16 @@ var
   StillRunning: Boolean;
 begin
   { Checked before anything is torn down: an exception from here leaves the
-    agent whole and running. }
-  if Assigned(FPeer) and FPeer.IsCurrentThreadIOThread then
-    raise EAcpError.Create(
-      'TAcpAgent cannot be freed from a callback on its own reader thread');
+    agent whole and running. FStoppingPeer: another thread is inside Stop. }
+  FSessionsLock.Enter;
+  try
+    if (Assigned(FPeer) and FPeer.IsCurrentThreadIOThread) or
+       (Assigned(FStoppingPeer) and FStoppingPeer.IsCurrentThreadIOThread) then
+      raise EAcpError.Create(
+        'TAcpAgent cannot be freed from a callback on its own reader thread');
+  finally
+    FSessionsLock.Leave;
+  end;
   Stop;
 
   if FAbandoned then
@@ -948,123 +956,142 @@ begin
     if FStopClaimed then
       Exit;
     { Before anything changes: a refused Stop leaves the agent running. }
-    if Assigned(FPeer) and FPeer.IsCurrentThreadIOThread then
+    if (Assigned(FPeer) and FPeer.IsCurrentThreadIOThread) or
+       (Assigned(FStoppingPeer) and FStoppingPeer.IsCurrentThreadIOThread) then
       raise EAcpError.Create('TAcpAgent.Stop cannot be called from a callback ' +
         'on the agent''s own reader thread');
     FStopClaimed := True;
     FPeerClosed := True;
-    Peer := FPeer;
-    FPeer := nil;
+    if Assigned(FPeer) then
+    begin
+      FStoppingPeer := FPeer;
+      FPeer := nil;
+    end;
+    Peer := FStoppingPeer;
   finally
     FSessionsLock.Leave;
   end;
 
-  SetState(aasStopping);
+  { An exception out of the teardown (a logger that raises, for example) gives
+    the claim back, so that Stop or Free can run it again and finish. }
+  try
+    SetState(aasStopping);
 
-  Pid := 0;
-  ExitCode := 0;
-  ForceKilled := False;
-  { No process (injected transport, or Start failed before creating one):
-    the process outcome is not applicable. }
-  ExitStatus := aesNotApplicable;
-  if Assigned(FProcess) then
-  begin
-    Pid := FProcess.ProcessId;
-    ExitCode := FProcess.GetExitCode;
-  end;
-
-  if Assigned(Peer) then
-  begin
-    { Joins the reader and writer threads (bounded) and fails every request
-      still waiting for an answer, which wakes the calls blocked in
-      SendRequest. Not under FSessionsLock: a callback on the reader thread
-      may take it (CloseSession) and Stop waits for that thread. }
-    Peer.Stop;
-    if not Peer.IOThreadsExited then
+    Pid := 0;
+    ExitCode := 0;
+    ForceKilled := False;
+    { No process (injected transport, or Start failed before creating one):
+      the process outcome is not applicable. }
+    ExitStatus := aesNotApplicable;
+    if Assigned(FProcess) then
     begin
-      { That thread still runs code of this agent and of the peer: keep both
-        (see the class comment). }
+      Pid := FProcess.ProcessId;
+      ExitCode := FProcess.GetExitCode;
+    end;
+
+    if Assigned(Peer) then
+    begin
+      { Joins the reader and writer threads (bounded) and fails every request
+        still waiting for an answer, which wakes the calls blocked in
+        SendRequest. Not under FSessionsLock: a callback on the reader thread
+        may take it (CloseSession) and Stop waits for that thread. }
+      Peer.Stop;
+      if not Peer.IOThreadsExited then
+      begin
+        { That thread still runs code of this agent and of the peer: keep both
+          (see the class comment). }
+        FSessionsLock.Enter;
+        try
+          FAbandoned := True;
+          FRetiredPeer := Peer;
+          FStoppingPeer := nil;
+        finally
+          FSessionsLock.Leave;
+        end;
+        AbandonedLock.Enter;
+        try
+          AbandonedAgents.Add(Self);
+        finally
+          AbandonedLock.Leave;
+        end;
+        if Assigned(FLogger) then
+          FLogger.Log(llError, 'Stop: a JSON-RPC thread did not exit; the agent''s ' +
+            'resources are kept until it does');
+        Peer := nil;
+      end;
+      { Free only when no call is inside the peer. A call that took the peer
+        before Stop began may still be in its send path; it returns promptly
+        (its send is refused or its request has just been failed) and the last
+        such call frees the peer in ReleasePeer. Stop does not wait for it. }
       FSessionsLock.Enter;
       try
-        FAbandoned := True;
-        FRetiredPeer := Peer;
+        FreePeerNow := (Peer <> nil) and (FPeerUsers = 0);
+        if (Peer <> nil) and not FreePeerNow then
+          FRetiredPeer := Peer;
+        FStoppingPeer := nil;
       finally
         FSessionsLock.Leave;
       end;
-      AbandonedLock.Enter;
+      if FreePeerNow then
+        Peer.Free;
+    end;
+
+    if Assigned(FProcess) then
+    begin
+      FProcess.Stop(FConfig.ShutdownTimeoutMs);
+      ExitCode := FProcess.GetExitCode;
+      ForceKilled := FProcess.ForceKilled;
+      if (not ForceKilled) and (ExitCode = 0) then
+        ExitStatus := aesOk
+      else
+        ExitStatus := aesFailed;
+      FreeAndNil(FProcess);
+    end;
+
+    if Assigned(FAuditLog) then
+    begin
+      if Assigned(FConfig.TransportFactory) then
+        FAuditLog.RecordExit('agent_stop_injected_transport', 0, 0, False)
+      else
+        FAuditLog.RecordExit('agent_stop', Pid, ExitCode, ForceKilled);
+      { Write run summary }
+      var SessionCount := 0;
+      FSessionsLock.Enter;
       try
-        AbandonedAgents.Add(Self);
+        SessionCount := FSessions.Count;
       finally
-        AbandonedLock.Leave;
+        FSessionsLock.Leave;
       end;
-      if Assigned(FLogger) then
-        FLogger.Log(llError, 'Stop: a JSON-RPC thread did not exit; the agent''s ' +
-          'resources are kept until it does');
-      Peer := nil;
+      { The peer threads have been joined above, so nothing they do is missing
+        here. The counters cover the calls that ended before this point; a
+        Prompt or NewSession on another thread that Stop has just failed may
+        still count its error after the summary is written (TAcpAgent methods
+        must not run concurrently with Stop). }
+      FAuditLog.WriteRunSummary(SessionCount, FAllowCount, FDenyCount,
+        FTimeoutCount, FCancelCount, FErrorCount, ExitStatus, ForceKilled);
+      { Apply retention }
+      if FConfig.AuditRetention > 0 then
+        TAcpAuditLog.RetentOldLogs(ExtractFilePath(FAuditLog.FilePath),
+          FConfig.AuditRetention, FAuditLog.FilePath);
     end;
-    { Free only when no call is inside the peer. A call that took the peer
-      before Stop began may still be in its send path; it returns promptly
-      (its send is refused or its request has just been failed) and the last
-      such call frees the peer in ReleasePeer. Stop does not wait for it. }
+
+    SetState(aasStopped);
+
+    if Assigned(FLogger) then
+    begin
+      if ForceKilled then
+        FLogger.Log(llWarn, 'Agent stopped (process was force-killed)')
+      else
+        FLogger.Log(llInfo, 'Agent stopped');
+    end;
+  except
     FSessionsLock.Enter;
     try
-      FreePeerNow := (Peer <> nil) and (FPeerUsers = 0);
-      if (Peer <> nil) and not FreePeerNow then
-        FRetiredPeer := Peer;
+      FStopClaimed := False;
     finally
       FSessionsLock.Leave;
     end;
-    if FreePeerNow then
-      Peer.Free;
-  end;
-
-  if Assigned(FProcess) then
-  begin
-    FProcess.Stop(FConfig.ShutdownTimeoutMs);
-    ExitCode := FProcess.GetExitCode;
-    ForceKilled := FProcess.ForceKilled;
-    if (not ForceKilled) and (ExitCode = 0) then
-      ExitStatus := aesOk
-    else
-      ExitStatus := aesFailed;
-    FreeAndNil(FProcess);
-  end;
-
-  if Assigned(FAuditLog) then
-  begin
-    if Assigned(FConfig.TransportFactory) then
-      FAuditLog.RecordExit('agent_stop_injected_transport', 0, 0, False)
-    else
-      FAuditLog.RecordExit('agent_stop', Pid, ExitCode, ForceKilled);
-    { Write run summary }
-    var SessionCount := 0;
-    FSessionsLock.Enter;
-    try
-      SessionCount := FSessions.Count;
-    finally
-      FSessionsLock.Leave;
-    end;
-    { The peer threads have been joined above, so nothing they do is missing
-      here. The counters cover the calls that ended before this point; a
-      Prompt or NewSession on another thread that Stop has just failed may
-      still count its error after the summary is written (TAcpAgent methods
-      must not run concurrently with Stop). }
-    FAuditLog.WriteRunSummary(SessionCount, FAllowCount, FDenyCount,
-      FTimeoutCount, FCancelCount, FErrorCount, ExitStatus, ForceKilled);
-    { Apply retention }
-    if FConfig.AuditRetention > 0 then
-      TAcpAuditLog.RetentOldLogs(ExtractFilePath(FAuditLog.FilePath),
-        FConfig.AuditRetention, FAuditLog.FilePath);
-  end;
-
-  SetState(aasStopped);
-
-  if Assigned(FLogger) then
-  begin
-    if ForceKilled then
-      FLogger.Log(llWarn, 'Agent stopped (process was force-killed)')
-    else
-      FLogger.Log(llInfo, 'Agent stopped');
+    raise;
   end;
 end;
 

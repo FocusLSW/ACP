@@ -72,6 +72,7 @@ type
     FWriterQueue: TThreadedQueue<string>;
     FWriterThread: TThread;
     FStopping: Boolean;
+    FStopDone: Boolean;   { Stop ran to its end }
     FLastActivityTick: Int64;
     FOnRawMessage: TAcpRawMessageEvent;
     FOnDisconnected: TThreadProcedure;
@@ -265,6 +266,7 @@ begin
   FNotificationHandlers := TDictionary<string, TAcpNotificationHandler>.Create;
     FWriterQueue := TThreadedQueue<string>.Create(WRITER_QUEUE_DEPTH, 1, INFINITE);
     FStopping := True;
+    FStopDone := True;
   FLastActivityTick := Int64(GetTickCount64);
 end;
 
@@ -310,6 +312,7 @@ end;
 procedure TAcpJsonRpcPeer.Start;
 begin
   FStopping := False;
+  FStopDone := False;
 
   { Start writer thread }
   FWriterThread := TThread.CreateAnonymousThread(
@@ -345,7 +348,9 @@ const
     until the thread has ended. }
   THREAD_JOIN_TIMEOUT_MS = 10000;
 begin
-  if FStopping then Exit;
+  { Every step may be repeated: a Stop that a loggers exception cut short is
+    run again from the top. }
+  if FStopDone then Exit;
   FStopping := True;
 
   { Close transport to unblock reader }
@@ -386,6 +391,7 @@ begin
   end;
 
   FailAllPending('Peer stopped');
+  FStopDone := True;
 
   if Assigned(FLogger) then
     FLogger.Log(llInfo, 'JSON-RPC peer stopped');
