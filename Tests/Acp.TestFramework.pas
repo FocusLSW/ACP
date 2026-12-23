@@ -91,6 +91,9 @@ const
   SUITE_REAL_AGENT  = 'real-agent';   // needs a real agent / network; never run by default
 
 procedure RegisterTest(const Id, Name, Suite: string; const Proc: TTestProc);
+// As RegisterTest, but the test runs in a child process of its own also when
+// the run is not --isolate.
+procedure RegisterIsolatedTest(const Id, Name, Suite: string; const Proc: TTestProc);
 
 // Every Check* increments the assertion counter; a failing check raises ETestFailure.
 procedure Check(Condition: Boolean; const Msg: string);
@@ -138,6 +141,7 @@ type
     Name: string;
     Suite: string;
     Proc: TTestProc;
+    Isolated: Boolean;
   end;
 
   TTestOutcome = record
@@ -550,6 +554,16 @@ begin
   finally
     GContextLock.Leave;
   end;
+end;
+
+procedure RegisterIsolatedTest(const Id, Name, Suite: string; const Proc: TTestProc);
+var
+  i: Integer;
+begin
+  RegisterTest(Id, Name, Suite, Proc);
+  for i := 0 to GTests.Count - 1 do
+    if SameText(GTests[i].Id, Id) then
+      GTests[i].Isolated := True;
 end;
 
 procedure RegisterTest(const Id, Name, Suite: string; const Proc: TTestProc);
@@ -1831,9 +1845,30 @@ begin
           begin
             T := Selected[i];
             GRunIndex := i;
-            if Watchdog <> nil then
+            { An isolated test is timed by RunIsolated, which can also kill
+              it. }
+            if (Watchdog <> nil) and
+               not (T.Isolated and (Options.RunOne = '')) then
               Watchdog.Arm(T, Options.TimeoutMs);
-            O := ExecuteTest(T);
+            { A --run-one run is the child itself. }
+            if T.Isolated and (Options.RunOne = '') then
+            begin
+              ClaimFastMMLog(FastMMLogPathFor(ParamStr(0), ''),
+                FastMMLogPathFor(ParamStr(0), 'before-' + T.Id), Error);
+              SetEnvironmentVariable(PChar(ISOLATED_CHILD_ENV), PChar('1'));
+              try
+                if not RunIsolated(T, Options, O, Error) then
+                begin
+                  Writeln(ErrOutput, Error);
+                  Exit(EXIT_RUNNER_ERROR);
+                end;
+              finally
+                SetEnvironmentVariable(PChar(ISOLATED_CHILD_ENV), nil);
+              end;
+              Error := '';
+            end
+            else
+              O := ExecuteTest(T);
             if Watchdog <> nil then
               Watchdog.Disarm;
             { After an access violation or invalid pointer the heap of this

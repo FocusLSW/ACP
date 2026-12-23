@@ -477,6 +477,15 @@ begin
         SendLine(BuildSessionNewResponse(Id, SessionId));
         if GMode = 'stderr-late' then
         begin
+          { The test duplicates this handle to see when the client closes the
+            read end. }
+          var Info := TStringList.Create;
+          try
+            Info.Text := UIntToStr(GetStdHandle(STD_ERROR_HANDLE));
+            Info.SaveToFile('stderr-late.handle');
+          finally
+            Info.Free;
+          end;
           Sleep(300);
           StdErrText('hold me'#10);
         end;

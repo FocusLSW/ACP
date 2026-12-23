@@ -17,13 +17,19 @@ unit Acp.Tests.StopSafety;
                 and fails the waiting call.
     STP-10..11  As STP-06 and STP-08 with real child processes and pipes.
     STP-12      Something else still holds the child's stderr pipe (a
-                grandchild): Stop returns all the same.
+                grandchild): Stop cancels the pending read and returns.
     STP-13..14  Stop or Free from the logger while it logs a stderr line, that
                 is on the stderr reader thread.
     STP-15      Close of the stdio transport cannot get the writer out: it
                 gives up after its bound and the destructor closes the handle.
     STP-16      The stderr reader does not end: Stop gives it up, and its pipe
                 is closed when the thread ends.
+    STP-17      The writer cannot be got out: how long Stop takes, and that the
+                child is force-killed.
+    STP-18      (pending-fix) Start of a second agent between the pipe creation
+                and the CreateProcess of the first one.
+    STP-19      (pending-fix) The stderr reader ends between Stop's give-up and
+                the hand-over of the thread.
 
   Only the public API is used, so the same tests run against a build without
   the fix. Lifetimes are observed with counters, never by reading objects that
@@ -762,6 +768,10 @@ begin
     Check(Returned, 'Stop returns although the write to the child is blocked');
     CheckEquals('', Stopper.Outcome, 'Stop does not raise');
     CheckEquals(0, Log.CountContaining('JSON-RPC thread did not exit'), 'no thread is left running');
+    { The writer logs what its WriteFile reported: 995 (operation aborted)
+      shows that the cancel got it out, not a pipe broken by the child's end. }
+    CheckEquals(1, Log.CountContaining('WriteFile failed: ' +
+      IntToStr(ERROR_OPERATION_ABORTED)), 'the blocked write was cancelled');
     Ended := WaitForSingleObject(Child, 5000) = WAIT_OBJECT_0;
     Check(Ended, 'the child process has ended');
     Check(Prompt.Joined(10000), 'the waiting prompt has returned');
@@ -1046,6 +1056,12 @@ begin
     Writeln('STP-12 Stop ms=', GetTickCount64 - Tick, ' returned=', Returned);
     Check(Returned, 'Stop returns although stderr is still held');
     CheckEquals('', Stopper.Outcome, 'Stop does not raise');
+    { The pending read is cancelled and the thread joined; giving the thread
+      up is STP-16. }
+    CheckEquals(0, Log.CountContaining('StdErr reader did not exit'),
+      'the pending read was cancelled');
+    Check(WaitForSingleObject(Holder, 0) = WAIT_TIMEOUT,
+      'the grandchild still held the pipe');
     Log.CheckNoUnexpectedErrors('agent error log');
   finally
     { Ending the grandchild breaks the pipe: releases a Stop that is stuck. }
@@ -1076,9 +1092,16 @@ type
     FAction: TProc;
     FArmed: Integer;
     FDestroyed: TEvent;
+    FTrigger2: string;
+    FAction2: TProc;
+    FArmed2: Integer;
+    procedure SetArmed(Value: Boolean);
   public
     constructor Create(const Inner: ITestLogRecorder; const Trigger: string;
       const Action: TProc; Destroyed: TEvent);
+    { A second one-shot trigger. }
+    procedure AddHook(const Trigger: string; const Action: TProc);
+    property Armed: Boolean write SetArmed;
     destructor Destroy; override;
     procedure Log(Level: TAcpLogLevel; const Msg: string);
     procedure SetLogPayloads(Value: Boolean);
@@ -1096,6 +1119,18 @@ begin
   FDestroyed := Destroyed;
 end;
 
+procedure THookLogger.SetArmed(Value: Boolean);
+begin
+  TInterlocked.Exchange(FArmed, Ord(Value));
+end;
+
+procedure THookLogger.AddHook(const Trigger: string; const Action: TProc);
+begin
+  FTrigger2 := Trigger;
+  FAction2 := Action;
+  FArmed2 := 1;
+end;
+
 destructor THookLogger.Destroy;
 begin
   FDestroyed.SetEvent;
@@ -1107,6 +1142,9 @@ begin
   FInner.Log(Level, Msg);
   if (Pos(FTrigger, Msg) > 0) and (TInterlocked.Exchange(FArmed, 0) = 1) then
     FAction();
+  if (FTrigger2 <> '') and (Pos(FTrigger2, Msg) > 0) and
+     (TInterlocked.Exchange(FArmed2, 0) = 1) then
+    FAction2();
 end;
 
 procedure THookLogger.SetLogPayloads(Value: Boolean);
@@ -1270,73 +1308,328 @@ begin
   end;
 end;
 
-{ Open pipe handles of this process. }
-function PipeHandles: Integer;
+{ The child's stderr write end, duplicated into this process (FakeAgent
+  --mode=stderr-late leaves its value in a file). Writing to it tells whether
+  anybody still holds the read end open. }
+function DuplicateChildStderr(Child: THandle): THandle;
 var
-  H: NativeUInt;
+  Value: NativeUInt;
 begin
+  Value := NativeUInt(StrToUInt64(Trim(TFile.ReadAllText(
+    IncludeTrailingPathDelimiter(TestTempDir) + 'stderr-late.handle'))));
   Result := 0;
-  H := 4;
-  while H <= $4000 do
-  begin
-    if GetFileType(THandle(H)) = FILE_TYPE_PIPE then
-      Inc(Result);
-    Inc(H, 4);
-  end;
+  Win32Check(DuplicateHandle(Child, THandle(Value), GetCurrentProcess, @Result,
+    0, False, DUPLICATE_SAME_ACCESS));
 end;
 
-procedure Test_Stp16_StopGivesUpOnStderrReader;
+{ Only for a few bytes: nobody reads them. }
+function ReadEndOpen(WriteEnd: THandle): Boolean;
+var
+  B: Byte;
+  Written: DWORD;
+begin
+  B := Ord('.');
+  Result := WriteFile(WriteEnd, B, 1, Written, nil);
+  if not Result then
+    Check((GetLastError = ERROR_NO_DATA) or (GetLastError = ERROR_BROKEN_PIPE),
+      'unexpected write error ' + IntToStr(GetLastError));
+end;
+
+{ Stop gives up on the held stderr reader. ReleaseWhileGivingUp: the handler
+  returns, and the thread ends, between the give-up and the hand-over of the
+  thread (a logger that is slow at that line does exactly this). }
+procedure RunGiveUpOnStderrReader(ReleaseWhileGivingUp: Boolean);
 var
   Rec: ITestLogRecorder;
   Hook: IAcpLogger;
+  HookObj: THookLogger;
   Gate: TGate;
   Destroyed: TEvent;
   Action: TProc;
   Agent: TAcpAgent;
   Stopper: TCall;
+  Child, WriteEnd: THandle;
   Tick, Ms: UInt64;
-  Held, After: Integer;
+  Clean: Boolean;
 begin
   Rec := NewTestLogRecorder;
   Gate := TGate.Create;
   Destroyed := TEvent.Create(nil, True, False, '');
   Action := procedure begin Gate.Hold; end;
-  Hook := THookLogger.Create(Rec, 'STDERR: hold me', Action, Destroyed);
+  HookObj := THookLogger.Create(Rec, 'STDERR: hold me', Action, Destroyed);
+  Hook := HookObj;
+  if ReleaseWhileGivingUp then
+    HookObj.AddHook('StdErr reader did not exit',
+      procedure
+      begin
+        Gate.Open;
+        Sleep(1000);     // the thread returns from the handler and ends
+      end);
   Agent := TAcpAgent.Create(RealConfig('stderr-late'), Hook);
   Stopper := nil;
+  Child := 0;
+  WriteEnd := 0;
+  Clean := True;
   try
     Agent.Start;
+    Child := OpenProcess(SYNCHRONIZE or PROCESS_TERMINATE or PROCESS_DUP_HANDLE,
+      False, Agent.ProcessId);
+    Check(Child <> 0, 'the child process is open');
     Agent.NewSession(TestTempDir);
     Check(Gate.WaitEntered, 'the stderr reader is held');
+    WriteEnd := DuplicateChildStderr(Child);
+    Check(ReadEndOpen(WriteEnd), 'the read end is open while the agent runs');
     Tick := GetTickCount64;
     Stopper := TCall.Create(procedure begin Agent.Stop; end);
-    Check(Stopper.Joined(RETURN_BOUND_MS), 'Stop returns although the stderr reader is held');
+    Clean := Stopper.Joined(RETURN_BOUND_MS);
+    Check(Clean, 'Stop returns although the stderr reader is held');
     Ms := GetTickCount64 - Tick;
     Writeln('stop with held stderr reader ms=', Ms);
     CheckEquals('', Stopper.Outcome, 'Stop does not raise');
     CheckEquals(1, Rec.CountContaining('StdErr reader did not exit'), 'giving up is logged');
+    Check(WaitForSingleObject(Child, 5000) = WAIT_OBJECT_0, 'the child process has ended');
     FreeAndNil(Stopper);
     FreeAndNil(Agent);
     Hook := nil;
-    Check(Destroyed.WaitFor(0) <> wrSignaled, 'the held thread still has its logger');
-    Held := PipeHandles;
-    Gate.Open;
-    Check(Destroyed.WaitFor(5000) = wrSignaled, 'the thread has ended and freed itself');
-    After := PipeHandles;
-    CheckEquals(1, Held - After, 'its pipe handle is closed when the thread ends, not before');
+    if not ReleaseWhileGivingUp then
+    begin
+      Check(Destroyed.WaitFor(0) <> wrSignaled, 'the held thread still has its logger');
+      Check(ReadEndOpen(WriteEnd), 'its pipe is not closed under the held thread');
+      Gate.Open;
+    end;
+    Writeln('after the thread ended: released=', Destroyed.WaitFor(5000) = wrSignaled,
+      ' read-end-open=', ReadEndOpen(WriteEnd));
+    Check(Destroyed.WaitFor(0) = wrSignaled, 'the thread has ended and was freed');
+    Check(not ReadEndOpen(WriteEnd), 'its pipe handle is closed');
     Rec.CheckNoUnexpectedErrors('agent error log');
   finally
     Gate.Open;
-    if Assigned(Stopper) then
-      Stopper.WaitFor;
-    Stopper.Free;
-    Agent.Free;
+    if Clean and Assigned(Stopper) then
+      Clean := Stopper.Joined(RETURN_BOUND_MS);
+    if Child <> 0 then
+    begin
+      if WaitForSingleObject(Child, 0) <> WAIT_OBJECT_0 then
+        TerminateProcess(Child, 9);
+      CloseHandle(Child);
+    end;
+    if WriteEnd <> 0 then
+      CloseHandle(WriteEnd);
+    { A Stop that never returned keeps everything it uses: leaked. }
+    if Clean then
+    begin
+      Stopper.Free;
+      Agent.Free;
+      Hook := nil;
+      if Destroyed.WaitFor(5000) = wrSignaled then
+      begin
+        Destroyed.Free;
+        Gate.Free;
+      end;
+    end;
+  end;
+end;
+
+procedure Test_Stp16_StopGivesUpOnStderrReader;
+begin
+  RunGiveUpOnStderrReader(False);
+end;
+
+{ ---- how long Stop takes when the writer cannot be got out ---- }
+
+procedure Test_Stp17_StopBoundWithHeldWriter;
+const
+  STOP_BOUND_MS = 45000;   // 5 + 10 + 10 + 5 + shutdown 2 + 3 and slack
+var
+  Rec: ITestLogRecorder;
+  Hook: IAcpLogger;
+  HookObj: THookLogger;
+  Gate: TGate;
+  Destroyed: TEvent;
+  Action: TProc;
+  Agent: TAcpAgent;
+  Session: TAcpSession;
+  Prompt, Stopper: TCall;
+  Child: THandle;
+  Tick, Ms: UInt64;
+  Code: DWORD;
+  Clean: Boolean;
+begin
+  Rec := NewTestLogRecorder;
+  Rec.ExpectError(ABANDON_LOG);
+  Rec.ExpectError('pending write could not be cancelled');
+  Gate := TGate.Create;
+  Destroyed := TEvent.Create(nil, True, False, '');
+  Action := procedure begin Gate.Hold; end;
+  { Armed only for the prompt: the writer is then held inside SendLine. }
+  HookObj := THookLogger.Create(Rec, 'SEND ', Action, Destroyed);
+  HookObj.Armed := False;
+  Hook := HookObj;
+  Agent := TAcpAgent.Create(RealConfig('normal'), Hook);
+  Prompt := nil;
+  Stopper := nil;
+  Child := 0;
+  Clean := True;
+  try
+    Agent.Start;
+    Session := Agent.NewSession(TestTempDir);
+    Child := OpenProcess(SYNCHRONIZE or PROCESS_TERMINATE or
+      $1000 {PROCESS_QUERY_LIMITED_INFORMATION}, False, Agent.ProcessId);
+    Check(Child <> 0, 'the child process is open');
+    HookObj.Armed := True;
+    Prompt := TCall.Create(procedure begin Session.Prompt('hello', 90000).Free; end);
+    Check(Gate.WaitEntered, 'the writer is held');
+    Tick := GetTickCount64;
+    Stopper := TCall.Create(procedure begin Agent.Stop; end);
+    Clean := Stopper.Joined(STOP_BOUND_MS);
+    Ms := GetTickCount64 - Tick;
+    Code := 0;
+    if WaitForSingleObject(Child, 5000) = WAIT_OBJECT_0 then
+      GetExitCodeProcess(Child, Code);
+    Writeln('STP-17 Stop ms=', Ms, ' child-exit=', Code, ' force-killed=',
+      Rec.CountContaining('terminating (force-kill)'),
+      ' close-gave-up=', Rec.CountContaining('pending write could not be cancelled'));
+    Check(Clean, 'Stop returns within its bound');
+    CheckEquals('', Stopper.Outcome, 'Stop does not raise');
+    CheckEquals(1, Rec.CountContaining('Writer thread did not exit'),
+      'the writer is left running');
+    Check(WaitForSingleObject(Child, 0) = WAIT_OBJECT_0, 'the child process has ended');
+    { Current contract: its stdin could not be closed, so it is killed. }
+    CheckEquals(1, Rec.CountContaining('terminating (force-kill)'), 'the child is force-killed');
+    Check(Prompt.Joined(10000), 'the waiting prompt has returned');
+    Check(Prompt.Outcome <> '', 'the waiting prompt failed');
+    FreeAndNil(Agent);
     Hook := nil;
+    Gate.Open;
+    Check(WaitUntil(
+      function: Boolean
+      begin
+        TAcpAgent.Create.Free;     // reclaims what has ended
+        Result := Destroyed.WaitFor(0) = wrSignaled;
+      end, RECLAIM_BOUND_MS), 'the stuck agent is reclaimed');
+    Rec.CheckNoUnexpectedErrors('agent error log');
+  finally
+    Gate.Open;
+    if Clean and Assigned(Stopper) then
+      Clean := Stopper.Joined(STOP_BOUND_MS);
+    if Assigned(Prompt) then
+      Clean := Prompt.Joined(STOP_BOUND_MS) and Clean;
+    if Child <> 0 then
+    begin
+      if WaitForSingleObject(Child, 0) <> WAIT_OBJECT_0 then
+        TerminateProcess(Child, 9);
+      CloseHandle(Child);
+    end;
+    if Clean then
+    begin
+      Stopper.Free;
+      Prompt.Free;
+      Agent.Free;
+      Hook := nil;
+      if Destroyed.WaitFor(5000) = wrSignaled then
+      begin
+        Destroyed.Free;
+        Gate.Free;
+      end;
+    end;
+  end;
+end;
+
+{ ---- two agents starting at the same time ---- }
+
+{ Starts agent A in Mode. With Overlap, a second agent B is started from A's
+  'Starting process' line, that is between A's pipe creation and A's
+  CreateProcess: the order that two threads calling Start can produce. Then
+  A's child is ended from outside, and A has to notice on its pipes. }
+procedure RunOverlappingStart(const Mode: string; Overlap: Boolean;
+  out StderrBroke, WriterFreed: Boolean);
+var
+  RecA, RecB: ITestLogRecorder;
+  HookA: IAcpLogger;
+  Destroyed: TEvent;
+  Action: TProc;
+  A, B: TAcpAgent;
+  Session: TAcpSession;
+  Prompt: TCall;
+  Child: THandle;
+begin
+  RecA := NewTestLogRecorder;
+  RecB := NewTestLogRecorder;
+  RecA.ExpectError('Writer error');
+  Destroyed := TEvent.Create(nil, True, False, '');
+  A := nil;
+  B := nil;
+  Prompt := nil;
+  Child := 0;
+  if Overlap then
+    Action :=
+      procedure
+      begin
+        B := TAcpAgent.Create(RealConfig('normal'), RecB);
+        B.Start;
+      end
+  else
+    Action := procedure begin end;
+  HookA := THookLogger.Create(RecA, 'Starting process', Action, Destroyed);
+  try
+    A := TAcpAgent.Create(RealConfig(Mode), HookA);
+    A.Start;
+    Session := A.NewSession(TestTempDir);
+    Child := OpenProcess(SYNCHRONIZE or PROCESS_TERMINATE, False, A.ProcessId);
+    Check(Child <> 0, 'the child process is open');
+    if Mode = 'stall-stdin' then
+    begin
+      Prompt := TCall.Create(
+        procedure
+        begin
+          Session.Prompt(StringOfChar('x', 4 * 1024 * 1024), 60000).Free;
+        end);
+      Sleep(2000);
+    end;
+    TerminateProcess(Child, 9);
+    Check(WaitForSingleObject(Child, 5000) = WAIT_OBJECT_0, 'the child process has ended');
+    StderrBroke := WaitUntil(
+      function: Boolean
+      begin
+        Result := RecA.CountContaining('StdErr reader: EOF/error') > 0;
+      end, 5000);
+    WriterFreed := (Mode <> 'stall-stdin') or WaitUntil(
+      function: Boolean
+      begin
+        Result := RecA.CountContaining('Writer error') > 0;
+      end, 5000);
+  finally
+    { Ending B's child first releases whatever it holds of A's pipes. }
+    FreeAndNil(B);
+    if Assigned(Prompt) and Prompt.Joined(30000) then
+      Prompt.Free;
+    A.Free;
+    HookA := nil;
+    if Child <> 0 then
+      CloseHandle(Child);
     Destroyed.WaitFor(5000);
     Destroyed.Free;
-    Gate.Free;
     Action := nil;
   end;
+end;
+
+procedure Test_Stp18_OverlappingStartKeepsPipesApart;
+var
+  Err, Writer, Err2, Writer2: Boolean;
+begin
+  RunOverlappingStart('stall-stdin', False, Err, Writer);
+  Writeln('STP-18 control: stderr-eof=', Err, ' writer-freed=', Writer);
+  Check(Err and Writer, 'control: with one Start the pipes of an ended child break');
+  RunOverlappingStart('stall-stdin', True, Err2, Writer2);
+  Writeln('STP-18 overlap: stderr-eof=', Err2, ' writer-freed=', Writer2);
+  Check(Err2, 'the other agent''s child does not hold this agent''s stderr pipe');
+  Check(Writer2, 'the other agent''s child does not hold this agent''s stdin pipe');
+end;
+
+{ ---- the thread ends while Stop is giving it up ---- }
+
+procedure Test_Stp19_GiveUpRacesThreadEnd;
+begin
+  RunGiveUpOnStderrReader(True);
 end;
 
 initialization
@@ -1362,7 +1655,7 @@ initialization
     SUITE_DEFAULT, Test_Stp10_RealChildCallbackOutlastsStop);
   RegisterTest('STP-11', 'real children: stuck agents are limited and reclaimed',
     SUITE_DEFAULT, Test_Stp11_RealChildrenAreLimited);
-  RegisterTest('STP-12', 'a grandchild holding stderr does not hang Stop',
+  RegisterTest('STP-12', 'Stop cancels the stderr read a grandchild keeps pending',
     SUITE_DEFAULT, Test_Stp12_StderrHeldByGrandchild);
   RegisterTest('STP-13', 'Stop from a log call on the stderr thread',
     SUITE_DEFAULT, Test_Stp13_StopFromStderrThread);
@@ -1370,7 +1663,13 @@ initialization
     SUITE_DEFAULT, Test_Stp14_FreeFromStderrThread);
   RegisterTest('STP-15', 'transport Close gives up on a writer that stays inside',
     SUITE_DEFAULT, Test_Stp15_CloseGivesUpOnWriter);
-  RegisterTest('STP-16', 'Stop gives up on a stderr reader that does not end',
+  RegisterIsolatedTest('STP-16', 'Stop gives up on a stderr reader that does not end',
     SUITE_DEFAULT, Test_Stp16_StopGivesUpOnStderrReader);
+  RegisterIsolatedTest('STP-17', 'Stop with a writer that cannot be got out: bound and kill',
+    SUITE_DEFAULT, Test_Stp17_StopBoundWithHeldWriter);
+  RegisterIsolatedTest('STP-18', 'an overlapping Start does not share pipes',
+    SUITE_PENDING_FIX, Test_Stp18_OverlappingStartKeepsPipesApart);
+  RegisterIsolatedTest('STP-19', 'a stderr reader that ends while being given up is freed',
+    SUITE_PENDING_FIX, Test_Stp19_GiveUpRacesThreadEnd);
 
 end.
