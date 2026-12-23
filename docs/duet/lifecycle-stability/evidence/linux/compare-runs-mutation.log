@@ -1,0 +1,4 @@
+ok   mutation "FastMM logs ignored" detected (1 case(s) failed)
+ok   mutation "deleted tests ignored" detected (1 case(s) failed)
+ok   mutation "new failures ignored" detected (7 case(s) failed)
+ok   mutation "memory faults retained" detected (1 case(s) failed)

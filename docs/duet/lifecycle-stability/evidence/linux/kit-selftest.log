@@ -1,0 +1,134 @@
+[1] encodings and line endings
+  ok   Invoke-AcpValidation.ps1: UTF-8 BOM present (needed by PowerShell 5.1 for non-ASCII text)
+  ok   Collect-AcpResults.ps1: UTF-8 BOM present (needed by PowerShell 5.1 for non-ASCII text)
+  ok   AcpValidation.psm1: UTF-8 BOM present (needed by PowerShell 5.1 for non-ASCII text)
+  ok   selftest/Test-AcpKitLogic.ps1: UTF-8 BOM present (needed by PowerShell 5.1 for non-ASCII text)
+  ok   validate.cmd uses CRLF only
+  ok   validate.cmd is ASCII
+  ok   validate.cmd forwards arguments and the exit code
+[2] PowerShell 5.1 compatibility (heuristic)
+  ok   Invoke-AcpValidation.ps1: no '??' null-coalescing (PS 7 only)
+  ok   Invoke-AcpValidation.ps1: no '?.' null-conditional (PS 7 only)
+  ok   Invoke-AcpValidation.ps1: no pipeline chain operators (PS 7 only)
+  ok   Invoke-AcpValidation.ps1: no ConvertFrom-Json -AsHashtable (PS 6+)
+  ok   Invoke-AcpValidation.ps1: no ForEach-Object -Parallel (PS 7 only)
+  ok   Invoke-AcpValidation.ps1: no PowerShell classes (avoided on purpose)
+  ok   Invoke-AcpValidation.ps1: no ternary operator (PS 7 only)
+  ok   Invoke-AcpValidation.ps1: no Join-Path with more than two positional parts (PS 6+)
+  ok   Invoke-AcpValidation.ps1: no $PSStyle (PS 7.2+)
+  ok   Collect-AcpResults.ps1: no '??' null-coalescing (PS 7 only)
+  ok   Collect-AcpResults.ps1: no '?.' null-conditional (PS 7 only)
+  ok   Collect-AcpResults.ps1: no pipeline chain operators (PS 7 only)
+  ok   Collect-AcpResults.ps1: no ConvertFrom-Json -AsHashtable (PS 6+)
+  ok   Collect-AcpResults.ps1: no ForEach-Object -Parallel (PS 7 only)
+  ok   Collect-AcpResults.ps1: no PowerShell classes (avoided on purpose)
+  ok   Collect-AcpResults.ps1: no ternary operator (PS 7 only)
+  ok   Collect-AcpResults.ps1: no Join-Path with more than two positional parts (PS 6+)
+  ok   Collect-AcpResults.ps1: no $PSStyle (PS 7.2+)
+  ok   AcpValidation.psm1: no '??' null-coalescing (PS 7 only)
+  ok   AcpValidation.psm1: no '?.' null-conditional (PS 7 only)
+  ok   AcpValidation.psm1: no pipeline chain operators (PS 7 only)
+  ok   AcpValidation.psm1: no ConvertFrom-Json -AsHashtable (PS 6+)
+  ok   AcpValidation.psm1: no ForEach-Object -Parallel (PS 7 only)
+  ok   AcpValidation.psm1: no PowerShell classes (avoided on purpose)
+  ok   AcpValidation.psm1: no ternary operator (PS 7 only)
+  ok   AcpValidation.psm1: no Join-Path with more than two positional parts (PS 6+)
+  ok   AcpValidation.psm1: no $PSStyle (PS 7.2+)
+  ok   selftest/Test-AcpKitLogic.ps1: no '??' null-coalescing (PS 7 only)
+  ok   selftest/Test-AcpKitLogic.ps1: no '?.' null-conditional (PS 7 only)
+  ok   selftest/Test-AcpKitLogic.ps1: no pipeline chain operators (PS 7 only)
+  ok   selftest/Test-AcpKitLogic.ps1: no ConvertFrom-Json -AsHashtable (PS 6+)
+  ok   selftest/Test-AcpKitLogic.ps1: no ForEach-Object -Parallel (PS 7 only)
+  ok   selftest/Test-AcpKitLogic.ps1: no PowerShell classes (avoided on purpose)
+  ok   selftest/Test-AcpKitLogic.ps1: no ternary operator (PS 7 only)
+  ok   selftest/Test-AcpKitLogic.ps1: no Join-Path with more than two positional parts (PS 6+)
+  ok   selftest/Test-AcpKitLogic.ps1: no $PSStyle (PS 7.2+)
+[3] delimiter balance (strings and comments excluded)
+  ok   Invoke-AcpValidation.ps1: (), {}, [] balanced
+  ok   Collect-AcpResults.ps1: (), {}, [] balanced
+  ok   AcpValidation.psm1: (), {}, [] balanced
+  ok   selftest/Test-AcpKitLogic.ps1: (), {}, [] balanced
+[4] functions called vs defined, named arguments vs param blocks
+  ok   parsed param block of Get-AcpVerdict
+  ok   every kit function that is called is defined
+  ok   named arguments match param blocks
+[5] regular expressions from AcpValidation.psm1 against fake text
+  ok   dcc success log: 0 errors, 1 warning, 2 hints (a variable named ErrorCount is not an error)
+  ok   dcc failure log: 3 errors (2 Error + 1 Fatal), 1 warning
+  ok   missing .res Fatal counted as an error
+  ok   Fatal without a source location counted
+  ok   MSBuild-style [dcc64 Error] counted
+  ok   unit named Acp.Errors and a warning mentioning 'Error' are not errors
+  ok   dcc version line extracted
+  ok   FastMM: 2 error reports (FreeMem error + virtual call on freed object)
+  ok   FastMM: 2 leak sentences
+  ok   FastMM log file name pattern
+[6] decision functions of AcpValidation.psm1 executed (psmini) on selftest/verdict_cases.json
+  ok   every case group is present and non-empty
+  ok   plan: default selection
+  ok   plan: all expands without real-agent
+  ok   plan: pending-fix only
+  ok   plan: other suites only, case and duplicates
+  ok   plan: default only
+  ok   args: default run gets --strict and --data-dir
+  ok   args: pending-fix run has no --strict
+  ok   args: other suites are joined
+  ok   fastmm name: AcpTestSuite.test-FA2-S01_MemoryManager_EventLog.txt
+  ok   fastmm name: AcpTestSuite.test-RUNNER-STRAY_MemoryManager_EventLog.txt
+  ok   fastmm name: acptestsuite.before-run_MemoryManager_EventLog.txt
+  ok   fastmm name: AcpTestSuite_MemoryManager_EventLog.txt
+  ok   fastmm name: FakeAgentV2_MemoryManager_EventLog.txt
+  ok   fastmm name: notes.txt
+  ok   sanitize: temp folder inside the profile
+  ok   sanitize: JSON-escaped path
+  ok   sanitize: forward slashes, other case
+  ok   sanitize: user name segment outside the profile
+  ok   sanitize: JSON-escaped user name segment
+  ok   sanitize: computer name
+  ok   sanitize: nothing to replace
+  ok   verdict: typical three runs: pending-fix FAIL listed, nothing blocks
+  ok   verdict: pending-fix FAIL does not block by default
+  ok   verdict: pending-fix FAIL blocks with -StrictPending
+  ok   verdict: pending-fix SKIP blocks with -StrictPending
+  ok   verdict: -Strict alone does not block pending-fix FAIL
+  ok   verdict: default SKIP always blocks
+  ok   verdict: default FAIL blocks
+  ok   verdict: fs-ntfs SKIP does not block without -Strict
+  ok   verdict: fs-ntfs SKIP blocks with -Strict
+  ok   verdict: fs-ntfs FAIL blocks
+  ok   verdict: strict default run: runner 0 despite a SKIP is inconsistent
+  ok   verdict: non-strict pending-fix run: runner 1 for a pending FAIL is inconsistent
+  ok   verdict: runner 0 despite a default FAIL is inconsistent
+  ok   verdict: runner self-error 2
+  ok   verdict: runner timed out
+  ok   verdict: run not started
+  ok   verdict: run not started, no reason recorded, stale report present
+  ok   verdict: invalid report
+  ok   verdict: test of an unexpected suite in a run
+  ok   verdict: FastMM log makes an all-PASS run fail
+  ok   verdict: build failure alone
+  ok   verdict: no runs at all
+  ok   verdict: pending-fix PASS is listed, not blocking
+  ok   Test-AcpKitLogic.ps1 runs plan_cases through Get-AcpRunPlan
+  ok   Test-AcpKitLogic.ps1 runs args_cases through Get-AcpRunnerArguments
+  ok   Test-AcpKitLogic.ps1 runs attribution_cases through Get-AcpFastMMAttribution
+  ok   Test-AcpKitLogic.ps1 runs sanitize_cases through ConvertTo-AcpSafeTextWith
+  ok   Test-AcpKitLogic.ps1 runs verdict_cases through Get-AcpVerdict
+[7] wiring of the main script (and, when present, the repository runner)
+  ok   main script builds the run plan with Get-AcpRunPlan
+  ok   main script passes -DataDir to Get-AcpRunnerArguments
+  ok   data dir is <repo>\Tests (where Tests\scenarios and Tests\fixtures live)
+  ok   main script runs selftest\Test-AcpKitLogic.ps1
+  ok   a failing PowerShell self-test stops the kit
+  ok   verdict is computed with -StrictPending
+  ok   repository runner accepts --data-dir
+  ok   repository runner names per-test FastMM logs the way Get-AcpFastMMAttribution expects
+  ok   repository has Tests\scenarios (found through --data-dir)
+[8] privacy rules in the main script
+  ok   no Start-Transcript (its header records user and computer names)
+  ok   environment variables are never dumped
+  ok   path sanitising covers profile, user and computer names
+  ok   real-agent suite is opt-in with a cost warning
+  ok   legacy test program (no CONTRACT command line) is not run
+
+124 checks passed, 0 failed

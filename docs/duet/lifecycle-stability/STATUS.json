@@ -1,0 +1,59 @@
+{
+ "schema": "acp-duet-task-status/1",
+ "task": "lifecycle-stability (DUET_NEXT_TASK.md)",
+ "task_status": "COMPLETED",
+ "task_status_basis": "DUET_NEXT_TASK.md section 10: phase 1 done; phase 2 root cause delineated; phase 3 fix and tests delivered within the existing API; every check possible in this environment done; every Windows compile/run is NOT_RUN with an entry in REPRODUCE.md. Nothing was compiled or run.",
+ "release_status": "NO-GO",
+ "release_status_note": "Unchanged. Only independent acceptance and an owner decision can change it.",
+ "input": {
+  "repository": "https://github.com/FocusLSW/ACP",
+  "input_branch": "duet/queue-full-handoff",
+  "input_head": "29fa7960c92b69bb3282280b8108c6dab4c3eea8",
+  "integration_base": "29c24b8",
+  "handoff_commit": "adc433fd34ce3cb313506b9db96026fc1689d74b"
+ },
+ "output": {
+  "branch": "duet/lifecycle-stability",
+  "candidate_code_commit": "275aba2f6f9ac94ddcaa36b95d22e79b7004a2c6",
+  "red_commit": "2decb27",
+  "fix_commit": "a5c8303",
+  "commits": [
+   {"sha": "5624405", "kind": "test", "summary": "gate timeout fails; WQ-05 renamed; WQ-07, WQ-08"},
+   {"sha": "0911be3", "kind": "docs", "summary": "send semantics comment in SendJson"},
+   {"sha": "4819cdc", "kind": "tools", "summary": "compare_runs.py, known-failures.json, hash_inputs.py, self-test"},
+   {"sha": "2decb27", "kind": "test", "summary": "PSL-01..08 (default), PSL-10..13 (stress); red before the fix"},
+   {"sha": "a5c8303", "kind": "fix", "summary": "peer use registered under FSessionsLock; deferred peer release"},
+   {"sha": "275aba2", "kind": "tools", "summary": "interleaving model, static checker, Linux check runner"}
+  ],
+  "after_candidate": "documentation and evidence commits only"
+ },
+ "environment": {
+  "os": "Linux x86_64 (cloud container)",
+  "python": "3.13",
+  "delphi": "absent",
+  "windows": "absent",
+  "powershell": "absent",
+  "fastmm4": "absent",
+  "capabilities": ["source review", "Python self-tests", "interleaving model", "heuristic static check", "git"],
+  "not_capable": ["Delphi compile", "Win32/Win64 tests", "FastMM", "handle/thread measurement", "real Windows timing"]
+ },
+ "checks": [
+  {"id": "linux-checks", "status": "PASS", "evidence": "evidence/linux/commands.json", "input_commit": "275aba2f6f9ac94ddcaa36b95d22e79b7004a2c6", "note": "13 commands, all exit code 0; none compiles or runs Delphi code"},
+  {"id": "compile-win64-debug", "status": "NOT_RUN"},
+  {"id": "compile-win64-fulldebug", "status": "NOT_RUN"},
+  {"id": "compile-win32-debug", "status": "NOT_RUN"},
+  {"id": "release", "status": "BLOCKED", "reason": "validation kit has no Release configuration (DECISIONS D7)"},
+  {"id": "red-2decb27-PSL-01-02-03-05-06-x3", "status": "NOT_RUN"},
+  {"id": "green-candidate-PSL-01..08-WQ-01..08-x3", "status": "NOT_RUN"},
+  {"id": "regression-default-pending-fix-compare", "status": "NOT_RUN"},
+  {"id": "stress-PSL-10-11", "status": "NOT_RUN"},
+  {"id": "resources-PSL-12-13", "status": "NOT_RUN"},
+  {"id": "fastmm-fulldebug-leaks", "status": "NOT_RUN"},
+  {"id": "delphi-11.3", "status": "NOT_RUN"},
+  {"id": "symlink-fs-ntfs", "status": "NOT_RUN"},
+  {"id": "real-backend", "status": "NOT_RUN", "reason": "not authorised; no external service started"}
+ ],
+ "open_decisions": ["D1 Stop from a reader-thread callback", "D2 join timeout then free", "D3 overlapping Stop", "D4 exception class after Stop (implemented, confirm)", "D5 send/stop observability", "D6 PSL-12 bound calibration", "D7 Release configuration", "D8 other release blockers unchanged", "D9 PR or not"],
+ "evidence": ["REPORT.md", "ROOT_CAUSE.md", "DECISIONS.md", "TEST_MATRIX.md", "REPRODUCE.md", "INPUT_MANIFEST.json", "evidence/linux/commands.json"],
+ "not_done": ["no PR", "no merge", "main unchanged", "no release", "no real backend", "no software installed"]
+}

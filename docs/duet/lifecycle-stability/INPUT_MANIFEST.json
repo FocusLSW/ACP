@@ -1,0 +1,538 @@
+{
+ "schema": "acp-input-manifest/1",
+ "phase": "pre",
+ "collected_utc": "2026-12-23T02:04:38.950080+00:00",
+ "note": "source manifest of candidate commit 275aba2 taken in the Linux environment that wrote it; no Delphi binaries exist here, so the binaries list is empty and every executable hash is NOT_RUN",
+ "git": {
+  "head": "275aba2f6f9ac94ddcaa36b95d22e79b7004a2c6",
+  "clean": true
+ },
+ "sources": [
+  {
+   "path": "ACP/Acp.AuditLog.pas",
+   "sha256": "2cf6649d25804cdb7bc4fececb7fec45a15e62f23a60fbf84e114cec802dc952",
+   "size": 21561
+  },
+  {
+   "path": "ACP/Acp.Errors.pas",
+   "sha256": "e03844052634236d85cd63bc7a3ee87e861f4c76ef3759f85b728dee2ff8c63f",
+   "size": 1716
+  },
+  {
+   "path": "ACP/Acp.Events.pas",
+   "sha256": "6aedb116f1ae19c6170d75d41fc75d9ecfad69d5db645d33f21e9ac70c8cf51c",
+   "size": 9230
+  },
+  {
+   "path": "ACP/Acp.JsonRpc.pas",
+   "sha256": "14b050cd691b371b326d19d9b852faacb4f2e168c171a641f116a23bd819e00c",
+   "size": 32063
+  },
+  {
+   "path": "ACP/Acp.JsonUtils.pas",
+   "sha256": "c3673e429d0c41f6dde5df8d5ce752ccdee838a85f82ecd6119c6922e0c7ba7c",
+   "size": 5534
+  },
+  {
+   "path": "ACP/Acp.Logging.pas",
+   "sha256": "57d77e7573b7a98db4cb534f7ce92e9ee877243d89bfb5ce513f9c09bb3a2711",
+   "size": 4832
+  },
+  {
+   "path": "ACP/Acp.ModelPolicy.pas",
+   "sha256": "44ead7d0df0bb027ee0280a8a9f2d2e39d2a1247d56e537885d9c20eedf08066",
+   "size": 8190
+  },
+  {
+   "path": "ACP/Acp.NDJsonBuffer.pas",
+   "sha256": "f32dc96fb1c4ffd627edb9e9c08c13de6017e87acdc11f70f4494bf5a8bafae7",
+   "size": 2831
+  },
+  {
+   "path": "ACP/Acp.PathFence.pas",
+   "sha256": "04179a90879b55d6847cf147cef31d9c9dca1ae89e9b817e85414145397cd085",
+   "size": 43722
+  },
+  {
+   "path": "ACP/Acp.Permissions.pas",
+   "sha256": "eabeccb0832a91f39e1d6d80c38faec87d98f3ef44f1dc8c7e1350ef8807e6a1",
+   "size": 26355
+  },
+  {
+   "path": "ACP/Acp.Process.pas",
+   "sha256": "65e058661ae0a5172177d536f687ea0741ac0d778b46bc265a2c55052db1c4ab",
+   "size": 19122
+  },
+  {
+   "path": "ACP/Acp.Protocol.pas",
+   "sha256": "fd5d8fe5a47105152db10a12fe6df096e366605630f46e2b29cc062dca2f8a0e",
+   "size": 7241
+  },
+  {
+   "path": "ACP/Acp.Session.pas",
+   "sha256": "ec2c41156e657e2f05469a2b177e456fbda12164900a01f0e2a90be9d154cd47",
+   "size": 44049
+  },
+  {
+   "path": "ACP/Acp.StdioTransport.pas",
+   "sha256": "89c9da0792efbaa0657cdc8d4448aca9ccfd7acd1108118f3630cca2e053a3a9",
+   "size": 10122
+  },
+  {
+   "path": "ACP/Acp.Transport.pas",
+   "sha256": "7dd5c59e46b19234086e0544e2d9318eef4bd33d96adcc9b4770a8b45e6f56eb",
+   "size": 789
+  },
+  {
+   "path": "ACP/Acp.Types.pas",
+   "sha256": "b813dca17f57729eca6285eb623d54e80ed7ac0b6dc2199c303850fb92ce57d4",
+   "size": 7319
+  },
+  {
+   "path": "ACPProbe.dpr",
+   "sha256": "577dbd4b2f58b2afc7689c38ef8f417c3606baa21e3da6f4cfa22d236099b2d5",
+   "size": 7109
+  },
+  {
+   "path": "AcpDashboardGUI.dpr",
+   "sha256": "8022fa001081ef82bbb00312e456f5be00625ad5d6dbf5875f38db1d14611bd9",
+   "size": 1737
+  },
+  {
+   "path": "AcpMonitorDashboard.dpr",
+   "sha256": "e4ad4b93a468482b1100d06b755511e2f564d8bcf058ecef793a481bed5fd64e",
+   "size": 29870
+  },
+  {
+   "path": "AcpPhase2Test.dpr",
+   "sha256": "0a7c2835b68f688f0d9213297e6ed428c736ae7eb08db36121ea26beaac8d85a",
+   "size": 3799
+  },
+  {
+   "path": "AcpPhase3Test.dpr",
+   "sha256": "1f5b69ed9ad00380f5ead419c57576b714e3b660a02b80a078d12aaf69f731e5",
+   "size": 7374
+  },
+  {
+   "path": "AcpPhase4Test.dpr",
+   "sha256": "1c5d2f2e8f1b385a8235390e75d1d4807830f4d5299893f606b40a8c632769af",
+   "size": 5641
+  },
+  {
+   "path": "AcpProtocolSniffer.dpr",
+   "sha256": "46bffc3b759f024456a6d473fd3e34a2c9955438327bf3a680dfd0f0e971244d",
+   "size": 16430
+  },
+  {
+   "path": "AcpTaskQueueViz.dpr",
+   "sha256": "13971dedc3c75a7e5ba39887af8d7e34089066125c6eb28d59e30dd4be6837f4",
+   "size": 28372
+  },
+  {
+   "path": "AcpTestSuite.dpr",
+   "sha256": "7809b9343f097f77f1e4d51e120f7e539b61b96809b88c293ac27ca261f98bf1",
+   "size": 2749
+  },
+  {
+   "path": "BatchACPClient.dpr",
+   "sha256": "17977d8b9ca3690cfb58a5cc37857d5e19b861fcfaf6f5bb5f5bd57dabe9c83e",
+   "size": 15742
+  },
+  {
+   "path": "InteractiveACPClient.dpr",
+   "sha256": "cf2db73a58034b4f0ebcf3b98418592e8e915d24e2ec689b17c27b5cfeefd377",
+   "size": 9462
+  },
+  {
+   "path": "SimpleACPClient.dpr",
+   "sha256": "472b322d91bccde08f214a662a6914eebfd3bd8fcf5c8fb63ed4152803393851",
+   "size": 1790
+  },
+  {
+   "path": "Test12Only.dpr",
+   "sha256": "fb4b5862ac7abd64efa1841316f7de65be0abfc224fecec36735a4184215af81",
+   "size": 5413
+  },
+  {
+   "path": "Tests/Acp.ByteStreamTransport.pas",
+   "sha256": "ca58f990e56497ac84d5772bddc21b20c6f6071bf1aa65b42288ac5227783b9b",
+   "size": 15345
+  },
+  {
+   "path": "Tests/Acp.MemoryTransport.pas",
+   "sha256": "6b6dce881120ba5928d9297cf2b6d8ca815321728be8d6d15efb900184e7c22a",
+   "size": 4670
+  },
+  {
+   "path": "Tests/Acp.SessionTestHarness.pas",
+   "sha256": "1c120cfe116c6c180934891e84f5a50e92a70224acfca1d88bb8aeaf20113dbe",
+   "size": 16692
+  },
+  {
+   "path": "Tests/Acp.Test.ScriptEngine.pas",
+   "sha256": "d74b54bacf1355fb9c7d84e3fe0a8449dbb039ca312a3baef131f430423e5472",
+   "size": 75311
+  },
+  {
+   "path": "Tests/Acp.TestFramework.pas",
+   "sha256": "aab6e89b4bbbfe8d32b851477dd8ff8592f13940e843a179e2f53a9d825daad3",
+   "size": 77540
+  },
+  {
+   "path": "Tests/Acp.TestLogger.pas",
+   "sha256": "770cb92b5e83eea0d45597b33241b893033599d75874ddb47e3a45bfeb021a57",
+   "size": 8464
+  },
+  {
+   "path": "Tests/Acp.TestResources.pas",
+   "sha256": "67c92da6bb4c4053f4d2b228e3fb6cb1c714d5f44d87824bdbb3cdfc88637968",
+   "size": 2009
+  },
+  {
+   "path": "Tests/Acp.Tests.FakeAgentV2.pas",
+   "sha256": "aa512f94ad1d61c896e39bd4f15be909582e8a9dc7e24d10af756081af265dd2",
+   "size": 41592
+  },
+  {
+   "path": "Tests/Acp.Tests.JsonRpc.pas",
+   "sha256": "2ec2717c906fb0cb229473c1b05399dff9cdea36a0487ca2828290e17d146d64",
+   "size": 16626
+  },
+  {
+   "path": "Tests/Acp.Tests.Legacy.pas",
+   "sha256": "a5aba5cf3c5aa92a163854bf2c92582ff49491b557b57c4b4265a39f209cd978",
+   "size": 91954
+  },
+  {
+   "path": "Tests/Acp.Tests.Lifecycle.pas",
+   "sha256": "4d5842201af1c2ba678e4d9bcf3cef0a68746cb010f59dd153a027edfc7a2125",
+   "size": 5147
+  },
+  {
+   "path": "Tests/Acp.Tests.Logging.pas",
+   "sha256": "b9097319b792e2285b8b96a37419fa1f6c88eac56f1e810525052e994bbad00b",
+   "size": 5672
+  },
+  {
+   "path": "Tests/Acp.Tests.Process.pas",
+   "sha256": "76c4c4c196b737c543822ac064b694a7d84853e0ff7af15b252996e9956ff985",
+   "size": 2697
+  },
+  {
+   "path": "Tests/Acp.Tests.PromptStop.pas",
+   "sha256": "e4ea736ef6f03e7e330e028289f153c9dc2e5b974b318ae4f6a9e6f8cb579570",
+   "size": 36550
+  },
+  {
+   "path": "Tests/Acp.Tests.RunSummary.pas",
+   "sha256": "ff1660034aa516df4e6cb7cb28f651b46a983e6f1ebf4701ac476c7e95cc6e37",
+   "size": 12298
+  },
+  {
+   "path": "Tests/Acp.Tests.Session.pas",
+   "sha256": "33d9ddd0e8cf3353746e4f33f18da52757625dac75b9e3d92050d882d4b991bb",
+   "size": 21730
+  },
+  {
+   "path": "Tests/Acp.Tests.SessionClose.pas",
+   "sha256": "5732d5edb5002c3d5196b28e35d31dad5a2db0428d342edc7e51d7ed6923a7cf",
+   "size": 16781
+  },
+  {
+   "path": "Tests/Acp.Tests.SessionLifetime.pas",
+   "sha256": "86d6f07e404004995317dd7a58a18ca14809b032553577aad18ebfda80ed2a84",
+   "size": 26442
+  },
+  {
+   "path": "Tests/Acp.Tests.StdErr.pas",
+   "sha256": "2f76ceace5ee20850b8fb5ca17704e04c8802e06a30bab02c18d4f8f2ea73853",
+   "size": 11001
+  },
+  {
+   "path": "Tests/Acp.Tests.UpdateLeak.pas",
+   "sha256": "4d5aeb360cf1353f18f72d408da2028d50f2922c27734fe02066d03d0b4820f0",
+   "size": 5752
+  },
+  {
+   "path": "Tests/Acp.Tests.WriterQueue.pas",
+   "sha256": "15162d360f4ac9ebcb7997ef738155f9e04e2a9215cc4081f349b91f75a51f56",
+   "size": 27660
+  },
+  {
+   "path": "Tests/Codex_ACP_OpenCode_Test.md",
+   "sha256": "ccd8db0000c4040f04919325435c202c37302a5a0fa09f16c8050d44facf1d4a",
+   "size": 3139
+  },
+  {
+   "path": "Tests/FakeAgent.dpr",
+   "sha256": "b8b9aee40bcb549f3adecf568da7bcfd2c1781fac37a40637524e6b507583d71",
+   "size": 15793
+  },
+  {
+   "path": "Tests/FakeAgentV2.dpr",
+   "sha256": "add0626901b7449e8696b01da61f59fcf34b7381755b852e7b7d5425dddb5c28",
+   "size": 1467
+  },
+  {
+   "path": "Tests/IdleTimeoutTest.dpr",
+   "sha256": "3c0fca768409597df698919cbdad2e596f9690534481be0009e41a6ca260f261",
+   "size": 5195
+  },
+  {
+   "path": "Tests/fixtures/agents/acp-spec/6cfd016/available_commands_update.json",
+   "sha256": "96ec2760731d8c82b1340627aca3e6a1cb795a74074041826416e11f94aedce5",
+   "size": 1075
+  },
+  {
+   "path": "Tests/fixtures/agents/acp-spec/6cfd016/current_mode_update.json",
+   "sha256": "6144796295f418cfe1d117ee00a3ef502482f0da078c86bf4896d88a987ee5ea",
+   "size": 734
+  },
+  {
+   "path": "Tests/fixtures/agents/acp-spec/6cfd016/prompt_turn_updates.json",
+   "sha256": "b6f36dcd6ff77c06067887a5f84d725bfdbeb6b3bfe648e777dfe1ca8f35c28d",
+   "size": 3237
+  },
+  {
+   "path": "Tests/fixtures/agents/acp-spec/6cfd016/user_message_chunk_replay.json",
+   "sha256": "3630b5598436626b4fa2650a66214b28427d858aa1988cdccfee3d9e02a57296",
+   "size": 1362
+  },
+  {
+   "path": "Tests/fixtures/agents/opencode-rs/2e3ad81/available_commands_update.json",
+   "sha256": "2cce04d0e5b9d36e01d7b678a14731447db9e34da512ff9ded00c704457fecad",
+   "size": 1081
+  },
+  {
+   "path": "Tests/fixtures/agents/opencode-rs/2e3ad81/turn_tool_calls.json",
+   "sha256": "a18c353945a1b64e0d0176a2c4d14bbb296d2817b754b4f779564a1b3386ae28",
+   "size": 3580
+  },
+  {
+   "path": "Tests/fixtures/agents/opencode-rs/2e3ad81/usage_update_cost.json",
+   "sha256": "0e05019c8772effecbdfb2e0503792a41537b16dd63fc520d54480e3f1d82c2a",
+   "size": 827
+  },
+  {
+   "path": "Tests/scenarios/agent_request_unknown_method.json",
+   "sha256": "87d2e400a7036c2ea9873c85bb88520401941cb7cd44aabc21354072d9c6841d",
+   "size": 1029
+  },
+  {
+   "path": "Tests/scenarios/cancel_honored.json",
+   "sha256": "c65d2deff5bedd12248dbd3a77e0cc5d81fb336116f82238d50ff399fb09ddce",
+   "size": 1663
+  },
+  {
+   "path": "Tests/scenarios/crash_mid_stream.json",
+   "sha256": "67dec562a01821b321edecda934b3a0bbe2d198ba093956c87e60f95b32cc6ce",
+   "size": 1440
+  },
+  {
+   "path": "Tests/scenarios/crash_mid_stream_av.json",
+   "sha256": "787a877aee657a009006a8293efc21c58f5083aecb54d8be564860853dca4634",
+   "size": 1457
+  },
+  {
+   "path": "Tests/scenarios/duplicate_and_late_reply.json",
+   "sha256": "85800b36a0e635d0e9b0de1d262f0986784da64e0e062d0def296917a2e26842",
+   "size": 1527
+  },
+  {
+   "path": "Tests/scenarios/early_update_after_session_new.json",
+   "sha256": "eb5a48cbf823f1fb3018fa23cddb355b6a7b8166cd079d5a6f9e410cd92e8475",
+   "size": 1924
+  },
+  {
+   "path": "Tests/scenarios/fixture_replay.json",
+   "sha256": "4787c29e2867b8fc0edf9d9672319746e547d468856bdd1c067acbebab50dacc",
+   "size": 783
+  },
+  {
+   "path": "Tests/scenarios/fragmented_utf8_sticky.json",
+   "sha256": "f79ff6098a7d6fb1f6cb9985af5e6c2441404d0899b5766d54ed74ecc6087193",
+   "size": 1437
+  },
+  {
+   "path": "Tests/scenarios/large_message.json",
+   "sha256": "096116562831e4b21548f81e8a12330e1ffb387f459b337a66f5ba72808e6892",
+   "size": 1525
+  },
+  {
+   "path": "Tests/scenarios/large_message_8mb.json",
+   "sha256": "d304864e116af29cb0d51012b5915a764ee3e0e49d4ce4213ff9238379f6e94d",
+   "size": 1476
+  },
+  {
+   "path": "Tests/scenarios/malformed_json_lines.json",
+   "sha256": "ec7ebdd6601a8b7810fc92913a362aaba27c6b689a0cb5f997a0fe7fd2fe084c",
+   "size": 2270
+  },
+  {
+   "path": "Tests/scenarios/normal_prompt.json",
+   "sha256": "8eac875d86f44918b1612a5ad418136381c66acfde6c6e70a8c3ffb69a5a8bb5",
+   "size": 2749
+  },
+  {
+   "path": "Tests/scenarios/out_of_order_replies.json",
+   "sha256": "39f940bb9cab01e8084dce49b46955b4bdb1b6635cef808e8edb6dcdc01d9cc0",
+   "size": 845
+  },
+  {
+   "path": "Tests/scenarios/selftest_ops.json",
+   "sha256": "6543cdc6e9041727476fc5016f51864415f9bc502240d6130aa3bc4cb9c60ac4",
+   "size": 2992
+  },
+  {
+   "path": "Tests/scenarios/stderr_flood.json",
+   "sha256": "fa5e7d2fc1a1f38a501429728da7bfe7271e983895dd31b3df43809edc9f5c6a",
+   "size": 1163
+  },
+  {
+   "path": "Tests/scenarios/stderr_flood_nonl.json",
+   "sha256": "c497c071fb77a22e3426ddf0cb68aae4b24d3004cae610fe4faf0209b00e240f",
+   "size": 1166
+  },
+  {
+   "path": "compile.bat",
+   "sha256": "45d9f7e5597d64aa435e9fea37e71a8dcc85825a1c93dd9bd4ea3ec58078b67f",
+   "size": 202
+  },
+  {
+   "path": "compile_all.bat",
+   "sha256": "5eeeb1089c6838a1989a12a2f069c9158459149f50cfe455f040fe51b1dab785",
+   "size": 1003
+  },
+  {
+   "path": "compile_tests.bat",
+   "sha256": "7a8933ae76267437946a640a0bbcc29c4b1d18f6d263569dcf873ccb95060704",
+   "size": 3059
+  },
+  {
+   "path": "tools/fakeagent/README.md",
+   "sha256": "eb03d8203718cf26028e7e236c785513f4d8e18fbb9b5c757cee2e37326e808f",
+   "size": 4964
+  },
+  {
+   "path": "tools/fakeagent/acpscript.py",
+   "sha256": "a28fc5a9eb6b6e654cf8643d48f2b0e2fd0b163d5301a9267cce405971e32fe6",
+   "size": 10931
+  },
+  {
+   "path": "tools/fakeagent/gen_fixtures.py",
+   "sha256": "51eba1b65b53aca55803db4c8fce0c42a7cc95b2ca2c5bc55440d215ed09b2d5",
+   "size": 10396
+  },
+  {
+   "path": "tools/fakeagent/gen_scenarios.py",
+   "sha256": "b5909e89d7eac1d304b19836adbf28b602effab40b45eb88b264aa40f01b2345",
+   "size": 14285
+  },
+  {
+   "path": "tools/fakeagent/validate_scripts.py",
+   "sha256": "599e5be5f62a6d63660150e87537b97d4681c88c73dbfdd04582d79a34689ecc",
+   "size": 28063
+  },
+  {
+   "path": "tools/model/README.md",
+   "sha256": "5670a48ae11802c53a352d6e707d014e3adfc105ecc7d603860a4ea3d4750f31",
+   "size": 780
+  },
+  {
+   "path": "tools/model/peer_lifetime.py",
+   "sha256": "82bc8d0288745174021b808a6caec670d42f467db78091d49d89f3dc7944d34a",
+   "size": 11321
+  },
+  {
+   "path": "tools/regress/README.md",
+   "sha256": "c536f3d5aa68eece2fc7d1300f596645ba49961414bd0c8bc99a205793b1a2ee",
+   "size": 3135
+  },
+  {
+   "path": "tools/regress/compare_runs.py",
+   "sha256": "1242f83c25cd66b5670db6acd1b975808cc778c9e9b50353a877b2accf0d2564",
+   "size": 18549
+  },
+  {
+   "path": "tools/regress/hash_inputs.py",
+   "sha256": "aad94bcf0aaacd7cffd5b670e0efd459e907defbdc23ff1ea10515d6b710dccd",
+   "size": 4959
+  },
+  {
+   "path": "tools/regress/known-failures.json",
+   "sha256": "f0ca8996f8c175e81e7bb85d4223f7884b0efb5127afb44fdfd352efd989056b",
+   "size": 1030
+  },
+  {
+   "path": "tools/regress/run_linux_checks.py",
+   "sha256": "ba539459a1f2ca0207ac3d51f16c5cb7f0aa239905ef88b41afe287446f6de78",
+   "size": 4796
+  },
+  {
+   "path": "tools/regress/selftest/test_compare_runs.py",
+   "sha256": "b2aa94c9243768996bcaec366e122a27ab205bae1250516456a65dfae61a512a",
+   "size": 11851
+  },
+  {
+   "path": "tools/static/README.md",
+   "sha256": "a2bd144ed376d7175241a86b6668fe79e47fa57ff4fc80655710dcef07d98db4",
+   "size": 758
+  },
+  {
+   "path": "tools/static/delphi_check.py",
+   "sha256": "d97d2f379385f81ef26d02bfb39edfd23b7225973377486133c10960267d554e",
+   "size": 62194
+  },
+  {
+   "path": "tools/windows/AcpValidation.psm1",
+   "sha256": "a0398dbe46cf48de011518472d0f254ee14fdf387f05ecc39fb2b246df41ca40",
+   "size": 58200
+  },
+  {
+   "path": "tools/windows/Collect-AcpResults.ps1",
+   "sha256": "367f93465be6cbdeb8b8d1f5ea875f1a3772e7baa6ca3259ac7a0aff8276acb4",
+   "size": 5422
+  },
+  {
+   "path": "tools/windows/FASTMM.md",
+   "sha256": "befa79030a2af28e40807526e290e7d4e8475079d7daf63892e5d9f46ac0087b",
+   "size": 11237
+  },
+  {
+   "path": "tools/windows/Invoke-AcpValidation.ps1",
+   "sha256": "35f5cb29db74da52b6189e93f4f8a87c8d98c36b6890dc7c65e97937a7d2758d",
+   "size": 40835
+  },
+  {
+   "path": "tools/windows/README.md",
+   "sha256": "e19cf5ce44bc0e8cfa02bd0496203e15c5261ca655b13db9b16f30bcb06fda3b",
+   "size": 19189
+  },
+  {
+   "path": "tools/windows/selftest/Test-AcpKitLogic.ps1",
+   "sha256": "5ddd54ce6b9e99ffff11ba1658ee5274c3ecb98a4700d1b7881c73455b0ff42a",
+   "size": 8104
+  },
+  {
+   "path": "tools/windows/selftest/check_kit.py",
+   "sha256": "64d30a300f3378c8af1ff8077818ba31da4b5a289aa1e28781f4c25c442dc44f",
+   "size": 32618
+  },
+  {
+   "path": "tools/windows/selftest/psmini.py",
+   "sha256": "a458d291dd519617e577cc46649ef49ac7b74ff3de1aa7b1cd6fc333ffe6bd87",
+   "size": 40426
+  },
+  {
+   "path": "tools/windows/selftest/verdict_cases.json",
+   "sha256": "7c02bfbf82a66a525d1c5f7fcc14e7496621b4ac6f9afd4d5f06d341904dccce",
+   "size": 16707
+  },
+  {
+   "path": "tools/windows/validate.cmd",
+   "sha256": "184d2b249e1cc3f61bbc2cb62142f430b571fc58b69e87893f8ce488b52feed4",
+   "size": 555
+  }
+ ],
+ "binaries": []
+}

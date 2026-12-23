@@ -1,0 +1,7 @@
+before              callers=2 states=663 end_states=9 violations=12 ['P1', 'P2'] outcomes=['failed', 'refused']
+after               callers=2 states=639 end_states=9 violations=0 [] outcomes=['failed', 'refused']
+mutant-no-refuse    callers=2 states=709 end_states=9 violations=2 ['P2'] outcomes=['failed', 'refused']
+mutant-free-at-once callers=2 states=639 end_states=9 violations=10 ['P1'] outcomes=['failed', 'refused']
+model sees the defect in "before": True
+"after" satisfies P1-P5: True
+both deliberately broken variants of the fix are caught: True
