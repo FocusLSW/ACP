@@ -1,269 +1,156 @@
 {
- "schema": "acp-duet-task-status/1",
- "task": "lifecycle-stability (DUET_NEXT_TASK.md)",
- "task_status": "PARTIAL",
- "task_status_basis": "Three independent acceptances failed. 275aba2: compile error E2010. ee6718e/5ff349e: compiled; PSL-01/02/03/06 hook never fired (ToJSON escapes \"/\"). bde12b9/728368a: 24 builds, PSL-09 PASS in all six runs, red reproduced the defect; green failed: request methods got EAcpJsonRpcError (Peer stopped) and Cancel returned normally without being queued, because PushItem on a shut-down queue returns wrSignaled without queueing (owner reports). Product fix 7e1e143 (SendJson checks ShutDown) and tests WQ-09/WQ-10 (cda597d, also on red as f78bc60). Not run yet. D1 and D2 remain open.",
- "release_status": "NO-GO",
- "release_status_note": "Unchanged. Only independent acceptance and an owner decision can change it.",
- "input": {
-  "repository": "https://github.com/FocusLSW/ACP",
-  "input_branch": "duet/queue-full-handoff",
-  "input_head": "29fa7960c92b69bb3282280b8108c6dab4c3eea8",
-  "integration_base": "29c24b8",
-  "handoff_commit": "adc433fd34ce3cb313506b9db96026fc1689d74b"
- },
- "output": {
-  "branch": "duet/lifecycle-stability",
-  "candidate_code_commit": "7e1e143ae7a6d26f5fe10446365ed5d0517031bf",
-  "red_commit": "f78bc6050c1185ad0b6dd7f3dac3da825689bdc8",
-  "fix_commit": "a5c8303",
-  "commits": [
-   {
-    "sha": "5624405",
-    "kind": "test",
-    "summary": "gate timeout fails; WQ-05 renamed; WQ-07, WQ-08"
-   },
-   {
-    "sha": "0911be3",
-    "kind": "docs",
-    "summary": "send semantics comment in SendJson"
-   },
-   {
-    "sha": "4819cdc",
-    "kind": "tools",
-    "summary": "compare_runs.py, known-failures.json, hash_inputs.py, self-test"
-   },
-   {
-    "sha": "2decb27",
-    "kind": "test",
-    "summary": "PSL-01..08 (default), PSL-10..13 (stress); red before the fix"
-   },
-   {
-    "sha": "a5c8303",
-    "kind": "fix",
-    "summary": "peer use registered under FSessionsLock; deferred peer release"
-   },
-   {
-    "sha": "275aba2",
-    "kind": "tools",
-    "summary": "interleaving model, static checker, Linux check runner"
-   },
-   {
-    "sha": "ee6718e",
-    "kind": "test",
-    "summary": "call THoldGate.Hook explicitly (E2010); same change cherry-picked to red as 5ff349e"
-   },
-   {
-    "sha": "bde12b9",
-    "kind": "test",
-    "summary": "hold gate matches the parsed JSON method member; PSL-09 matcher control; same change on red as 728368a"
-   },
-   {
-    "sha": "cda597d",
-    "kind": "test",
-    "summary": "WQ-09/WQ-10: a send released into a shut-down queue must raise; PSL-11 declares one legitimate writer error; also on red"
-   },
-   {
-    "sha": "7e1e143",
-    "kind": "fix",
-    "summary": "SendJson raises EAcpDisconnectedError when the queue is shut down after PushItem returned wrSignaled"
-   }
+  "schema": "acp-duet-task-status/1",
+  "task": "lifecycle-stability (DUET_NEXT_TASK.md)",
+  "task_status": "PARTIAL",
+  "task_status_basis": "D1/D2 implementation and targeted Windows checks passed; full comparison remains REGRESSION, owner decisions and validation gaps remain.",
+  "release_status": "NO-GO",
+  "regression_verdict": "REGRESSION",
+  "input": {
+    "input_head": "29fa7960c92b69bb3282280b8108c6dab4c3eea8",
+    "repository": "https://github.com/FocusLSW/ACP"
+  },
+  "output": {
+    "branch": "duet/lifecycle-stability",
+    "candidate_code_commit": "e433300765234c0f504cd9692bf2099dfa6d1ee2",
+    "reviewed_commit": "58b9e830d3fc93ef47e8b48d009885f5bd643cb2",
+    "red_branch": "duet/lifecycle-stability-red",
+    "red_commit": "0fbaa537358e5d8db87133e55df5a622afa0d314",
+    "fix_commits": [
+      "a5c8303",
+      "7e1e143",
+      "ea03efd"
+    ],
+    "test_cleanup_commit": "e433300",
+    "after_candidate": "documentation only; this status update does not change tested code"
+  },
+  "environment": {
+    "windows_validation": "Windows, Delphi 12 dcc32/dcc64",
+    "configurations": [
+      "Win64/Debug",
+      "Win64/FullDebug",
+      "Win32/Debug"
+    ],
+    "latest_linux_checks": "NOT_RUN (historical Linux evidence belongs to 7e1e143)"
+  },
+  "checks": [
+    {
+      "id": "independent-build-red-green",
+      "status": "PASS",
+      "count": 24
+    },
+    {
+      "id": "independent-green-targeted",
+      "status": "PASS",
+      "per_configuration": "27/27, one repetition per test",
+      "total": "81/81",
+      "fastmm_logs": 0,
+      "leftover_processes": 0,
+      "binary_hashes_unchanged": true
+    },
+    {
+      "id": "executor-green-targeted",
+      "status": "PASS",
+      "source": "executor original JSON inspected by Codex",
+      "per_configuration": "81/81, three repetitions per test",
+      "total": "243/243"
+    },
+    {
+      "id": "executor-red-targeted",
+      "status": "EXPECTED_FAIL",
+      "per_configuration": "42 expected failures, 6 passing controls",
+      "source": "executor original JSON inspected by Codex"
+    },
+    {
+      "id": "executor-stress",
+      "status": "PASS",
+      "per_configuration": "4/4",
+      "independent_rerun": false
+    },
+    {
+      "id": "full-regression-comparison",
+      "status": "REGRESSION",
+      "configurations": [
+        "Win64/Debug",
+        "Win64/FullDebug",
+        "Win32/Debug"
+      ],
+      "independent_rerun": false
+    },
+    {
+      "id": "release",
+      "status": "BLOCKED",
+      "reason": "true Release configuration not implemented/validated"
+    },
+    {
+      "id": "delphi-11.3",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "real-backend-current-candidate",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "real-process-stuck-pipe-D2",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "soak",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "T22",
+      "status": "SKIP",
+      "note": "not accepted as passing; not exempted by comparison"
+    }
   ],
-  "after_candidate": "documentation and evidence commits only",
-  "red_branch": "duet/lifecycle-stability-red",
-  "superseded_candidates": [
-   {
-    "sha": "275aba2f6f9ac94ddcaa36b95d22e79b7004a2c6",
-    "result": "FAIL: AcpTestSuite compile error E2010 (owner run, all three configurations)"
-   },
-   {
-    "sha": "ee6718e9173de0ad931e79e881b9b8562334e5a7",
-    "red": "5ff349e19e00444de10e02509b506451b676b423",
-    "result": "compiled (24 builds); green 12/16; PSL-01/02/03/06 hook never fired; PSL-05 red AV / green PASS; no FastMM log"
-   },
-   {
-    "sha": "bde12b96c9d57edb09b9259cdaa52919d4f69319",
-    "red": "728368aa4ba511b6b854cb4a46b74d1060393ad5",
-    "result": "24 builds; PSL-09 PASS; red valid; green FAIL: requests got Peer stopped, Cancel returned normally without being queued"
-   }
-  ]
- },
- "environment": {
-  "os": "Linux x86_64 (cloud container)",
-  "python": "3.13",
-  "delphi": "absent",
-  "windows": "absent",
-  "powershell": "absent",
-  "fastmm4": "absent",
-  "capabilities": [
-   "source review",
-   "Python self-tests",
-   "interleaving model",
-   "heuristic static check",
-   "git"
+  "decisions": {
+    "D1": {
+      "implementation": "implemented",
+      "targeted_validation": "PASS",
+      "review_recommendation": "accept strategy",
+      "owner_confirmation": "PENDING"
+    },
+    "D2": {
+      "implementation": "implemented",
+      "targeted_validation": "PASS (simulated transport)",
+      "review_recommendation": "phase acceptance limited to tested scope",
+      "owner_confirmation": "PENDING",
+      "start_refusal_threshold": 4,
+      "strict_global_backlog_limit": false,
+      "remaining": [
+        "external callback targets not protected",
+        "threads may never exit",
+        "real-process stuck pipe not tested"
+      ]
+    }
+  },
+  "open_decisions": [
+    "D1 behavior change: owner confirmation",
+    "D2 threshold policy and remaining scope: owner confirmation",
+    "D3 overlapping Stop",
+    "D4 exception class boundary",
+    "D5 send/stop observability",
+    "D6 resource threshold calibration",
+    "D7 Release configuration",
+    "D8 existing release blockers",
+    "D9 PR decision"
   ],
-  "not_capable": [
-   "Delphi compile",
-   "Win32/Win64 tests",
-   "FastMM",
-   "handle/thread measurement",
-   "real Windows timing"
+  "evidence": [
+    "REPORT.md",
+    "evidence/windows-d1d2-summary.json",
+    "DECISIONS.md",
+    "TEST_MATRIX.md",
+    "REPRODUCE.md"
+  ],
+  "historical_evidence": {
+    "INPUT_MANIFEST.json": "historical 7e1e143 input manifest, not current code manifest",
+    "evidence/linux/commands.json": "historical 7e1e143 Linux checks; not rerun for e433300"
+  },
+  "not_done": [
+    "no PR",
+    "no merge",
+    "main unchanged",
+    "no release",
+    "no current real-backend run"
   ]
- },
- "checks": [
-  {
-   "id": "linux-checks",
-   "status": "PASS",
-   "evidence": "evidence/linux/commands.json",
-   "input_commit": "7e1e143ae7a6d26f5fe10446365ed5d0517031bf",
-   "note": "13 commands, all exit code 0; none compiles or runs Delphi code"
-  },
-  {
-   "id": "compile-275aba2-owner-run",
-   "status": "FAIL",
-   "configs": [
-    "Win64/Debug",
-    "Win64/FullDebug",
-    "Win32/Debug"
-   ],
-   "detail": "E2010 at Tests/Acp.Tests.PromptStop.pas lines 455 and 810 (TRig.Create(Gate.Hook)); three helper programs compiled",
-   "evidence": "owner report on the owner machine (not in this repository)"
-  },
-  {
-   "id": "compile-ee6718e-5ff349e-owner-run",
-   "status": "PASS",
-   "configs": [
-    "Win64/Debug",
-    "Win64/FullDebug",
-    "Win32/Debug"
-   ],
-   "detail": "24 builds, red and green",
-   "evidence": "owner report on the owner machine"
-  },
-  {
-   "id": "green-ee6718e-targeted",
-   "status": "FAIL",
-   "detail": "12/16 per configuration; PSL-01/02/03/06 failed because the hold gate did not match (invalid as evidence)",
-   "evidence": "owner report"
-  },
-  {
-   "id": "red-5ff349e-PSL-05",
-   "status": "FAIL (expected red)",
-   "detail": "EAccessViolation reproduced; green PSL-05 PASS in all three configurations",
-   "evidence": "owner report"
-  },
-  {
-   "id": "fulldebug-fastmm-ee6718e",
-   "status": "PASS",
-   "detail": "no FastMM event log, no leftover processes",
-   "evidence": "owner report"
-  },
-  {
-   "id": "compile-bde12b9-728368a-owner-run",
-   "status": "PASS",
-   "detail": "24 builds",
-   "evidence": "owner report"
-  },
-  {
-   "id": "PSL-09-bde12b9-728368a",
-   "status": "PASS",
-   "detail": "all six runs (3 configurations x red/green)",
-   "evidence": "owner report"
-  },
-  {
-   "id": "red-728368a-targeted",
-   "status": "FAIL (valid red)",
-   "detail": "original defect reproduced",
-   "evidence": "owner report"
-  },
-  {
-   "id": "green-bde12b9-targeted",
-   "status": "FAIL",
-   "detail": "PSL-01/03/06 EAcpJsonRpcError Peer stopped; PSL-02 Cancel returned normally without being queued (product defect, fixed in 7e1e143)",
-   "evidence": "owner report"
-  },
-  {
-   "id": "compile-win64-debug",
-   "status": "NOT_RUN"
-  },
-  {
-   "id": "compile-win64-fulldebug",
-   "status": "NOT_RUN"
-  },
-  {
-   "id": "compile-win32-debug",
-   "status": "NOT_RUN"
-  },
-  {
-   "id": "release",
-   "status": "BLOCKED",
-   "reason": "validation kit has no Release configuration (DECISIONS D7)"
-  },
-  {
-   "id": "red-f78bc60-PSL-01-02-03-05-06-WQ-09-10-x3",
-   "status": "NOT_RUN"
-  },
-  {
-   "id": "green-7e1e143-PSL-01..09-WQ-01..10-x3",
-   "status": "NOT_RUN"
-  },
-  {
-   "id": "regression-default-pending-fix-compare",
-   "status": "NOT_RUN"
-  },
-  {
-   "id": "stress-PSL-10-11",
-   "status": "NOT_RUN"
-  },
-  {
-   "id": "resources-PSL-12-13",
-   "status": "NOT_RUN"
-  },
-  {
-   "id": "fastmm-fulldebug-leaks",
-   "status": "NOT_RUN"
-  },
-  {
-   "id": "delphi-11.3",
-   "status": "NOT_RUN"
-  },
-  {
-   "id": "symlink-fs-ntfs",
-   "status": "NOT_RUN"
-  },
-  {
-   "id": "real-backend",
-   "status": "NOT_RUN",
-   "reason": "not authorised; no external service started"
-  }
- ],
- "open_decisions": [
-  "D1 Stop from a reader-thread callback (unresolved)",
-  "D2 join timeout then free (unresolved; keeping only the peer is not enough)",
-  "D3 overlapping Stop",
-  "D4 exception class after Stop (implemented, confirm)",
-  "D5 send/stop observability",
-  "D6 PSL-12 bound calibration",
-  "D7 Release configuration",
-  "D8 other release blockers unchanged",
-  "D9 PR or not"
- ],
- "evidence": [
-  "REPORT.md",
-  "ROOT_CAUSE.md",
-  "DECISIONS.md",
-  "TEST_MATRIX.md",
-  "REPRODUCE.md",
-  "INPUT_MANIFEST.json",
-  "evidence/linux/commands.json"
- ],
- "not_done": [
-  "no PR",
-  "no merge",
-  "main unchanged",
-  "no release",
-  "no real backend",
-  "no software installed"
- ],
- "read_level_predictions": "TEST_MATRIX.md section 3 (red f78bc60, green 7e1e143) and the RTL assumptions in section 5"
 }

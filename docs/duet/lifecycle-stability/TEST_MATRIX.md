@@ -1,5 +1,7 @@
 # 测试矩阵
 
+> 当前权威结果：见 [REPORT.md](REPORT.md)、[STATUS.json](STATUS.json) 和 [Windows复核摘要](evidence/windows-d1d2-summary.json)。当前代码 e433300，复核输入58b9e83，红0fbaa53。以下既有逐轮表格保留为历史；旧候选的NOT_RUN不表示当前Windows未运行。当前全量比较仍为REGRESSION。
+
 状态值：PASS、FAIL、SKIP、NOT_RUN、BLOCKED。只有实际执行并保存了证据的格子才能写 PASS 或 FAIL。
 
 - 候选代码提交（绿）：`7e1e143ae7a6d26f5fe10446365ed5d0517031bf`（最后一个改动代码、测试或工具的提交；之后的提交只加文档和证据）。

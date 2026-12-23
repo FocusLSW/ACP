@@ -1,0 +1,459 @@
+{
+  "schema": "acp-windows-review-summary/1",
+  "candidate_code_commit": "e433300765234c0f504cd9692bf2099dfa6d1ee2",
+  "reviewed_commit": "58b9e830d3fc93ef47e8b48d009885f5bd643cb2",
+  "red_commit": "0fbaa537358e5d8db87133e55df5a622afa0d314",
+  "test_sources_equal": true,
+  "independent": {
+    "builds": 24,
+    "builds_passed": 24,
+    "targeted_per_configuration": {
+      "Win32-Debug": {
+        "runs": 27,
+        "pass": 27,
+        "fastmm_logs": 0,
+        "leftover": 0,
+        "hashes_unchanged": true
+      },
+      "Win64-Debug": {
+        "runs": 27,
+        "pass": 27,
+        "fastmm_logs": 0,
+        "leftover": 0,
+        "hashes_unchanged": true
+      },
+      "Win64-FullDebug": {
+        "runs": 27,
+        "pass": 27,
+        "fastmm_logs": 0,
+        "leftover": 0,
+        "hashes_unchanged": true
+      }
+    },
+    "test_ids": "PSL-01..09, WQ-01..10, STP-01..08",
+    "repetitions_per_id": 1,
+    "stress_and_full_regression_rerun": false
+  },
+  "executor_evidence_audit": {
+    "targeted": [
+      {
+        "variant": "green",
+        "config": "win32-debug",
+        "runs": 81,
+        "pass_count": 81,
+        "fail_count": 0,
+        "fastmm": 0,
+        "timeouts": 0
+      },
+      {
+        "variant": "green",
+        "config": "win64-debug",
+        "runs": 81,
+        "pass_count": 81,
+        "fail_count": 0,
+        "fastmm": 0,
+        "timeouts": 0
+      },
+      {
+        "variant": "green",
+        "config": "win64-fulldebug",
+        "runs": 81,
+        "pass_count": 81,
+        "fail_count": 0,
+        "fastmm": 0,
+        "timeouts": 0
+      },
+      {
+        "variant": "red",
+        "config": "win32-debug",
+        "runs": 48,
+        "pass_count": 6,
+        "fail_count": 42,
+        "fastmm": 0,
+        "timeouts": 0
+      },
+      {
+        "variant": "red",
+        "config": "win64-debug",
+        "runs": 48,
+        "pass_count": 6,
+        "fail_count": 42,
+        "fastmm": 0,
+        "timeouts": 0
+      },
+      {
+        "variant": "red",
+        "config": "win64-fulldebug",
+        "runs": 48,
+        "pass_count": 6,
+        "fail_count": 42,
+        "fastmm": 36,
+        "timeouts": 0
+      }
+    ],
+    "stress": [
+      {
+        "variant": "green",
+        "config": "win32-debug",
+        "runs": 4,
+        "pass_count": 4,
+        "fail_count": 0,
+        "fastmm": 0,
+        "timeouts": 0
+      },
+      {
+        "variant": "green",
+        "config": "win64-debug",
+        "runs": 4,
+        "pass_count": 4,
+        "fail_count": 0,
+        "fastmm": 0,
+        "timeouts": 0
+      },
+      {
+        "variant": "green",
+        "config": "win64-fulldebug",
+        "runs": 4,
+        "pass_count": 4,
+        "fail_count": 0,
+        "fastmm": 0,
+        "timeouts": 0
+      },
+      {
+        "variant": "red",
+        "config": "win32-debug",
+        "runs": 4,
+        "pass_count": 2,
+        "fail_count": 2,
+        "fastmm": 0,
+        "timeouts": 0
+      },
+      {
+        "variant": "red",
+        "config": "win64-debug",
+        "runs": 4,
+        "pass_count": 2,
+        "fail_count": 2,
+        "fastmm": 0,
+        "timeouts": 0
+      },
+      {
+        "variant": "red",
+        "config": "win64-fulldebug",
+        "runs": 4,
+        "pass_count": 2,
+        "fail_count": 2,
+        "fastmm": 2,
+        "timeouts": 0
+      }
+    ],
+    "full": [
+      {
+        "run": "green-win32-debug",
+        "suite": "default",
+        "summary": {
+          "pass": 150,
+          "fail": 3,
+          "skip": 0
+        },
+        "fail": [
+          "T23",
+          "FA2-S05",
+          "LFS-13"
+        ],
+        "skip": []
+      },
+      {
+        "run": "green-win32-debug",
+        "suite": "other",
+        "summary": {
+          "pass": 0,
+          "fail": 0,
+          "skip": 1
+        },
+        "fail": [],
+        "skip": [
+          "T22"
+        ]
+      },
+      {
+        "run": "green-win32-debug",
+        "suite": "pending-fix",
+        "summary": {
+          "pass": 2,
+          "fail": 2,
+          "skip": 0
+        },
+        "fail": [
+          "FA2-P01",
+          "FA2-P04"
+        ],
+        "skip": []
+      },
+      {
+        "run": "green-win64-debug",
+        "suite": "default",
+        "summary": {
+          "pass": 152,
+          "fail": 1,
+          "skip": 0
+        },
+        "fail": [
+          "FA2-S05"
+        ],
+        "skip": []
+      },
+      {
+        "run": "green-win64-debug",
+        "suite": "other",
+        "summary": {
+          "pass": 0,
+          "fail": 0,
+          "skip": 1
+        },
+        "fail": [],
+        "skip": [
+          "T22"
+        ]
+      },
+      {
+        "run": "green-win64-debug",
+        "suite": "pending-fix",
+        "summary": {
+          "pass": 2,
+          "fail": 2,
+          "skip": 0
+        },
+        "fail": [
+          "FA2-P01",
+          "FA2-P04"
+        ],
+        "skip": []
+      },
+      {
+        "run": "green-win64-fulldebug",
+        "suite": "default",
+        "summary": {
+          "pass": 151,
+          "fail": 2,
+          "skip": 0
+        },
+        "fail": [
+          "T23",
+          "FA2-S05"
+        ],
+        "skip": []
+      },
+      {
+        "run": "green-win64-fulldebug",
+        "suite": "other",
+        "summary": {
+          "pass": 0,
+          "fail": 0,
+          "skip": 1
+        },
+        "fail": [],
+        "skip": [
+          "T22"
+        ]
+      },
+      {
+        "run": "green-win64-fulldebug",
+        "suite": "pending-fix",
+        "summary": {
+          "pass": 3,
+          "fail": 1,
+          "skip": 0
+        },
+        "fail": [
+          "FA2-P04"
+        ],
+        "skip": []
+      },
+      {
+        "run": "red-win32-debug",
+        "suite": "default",
+        "summary": {
+          "pass": 136,
+          "fail": 17,
+          "skip": 0
+        },
+        "fail": [
+          "T23",
+          "FA2-S05",
+          "LFS-13",
+          "WQ-09",
+          "WQ-10",
+          "PSL-01",
+          "PSL-02",
+          "PSL-03",
+          "PSL-05",
+          "PSL-06",
+          "STP-01",
+          "STP-02",
+          "STP-03",
+          "STP-04",
+          "STP-06",
+          "STP-07",
+          "STP-08"
+        ],
+        "skip": []
+      },
+      {
+        "run": "red-win32-debug",
+        "suite": "other",
+        "summary": {
+          "pass": 0,
+          "fail": 0,
+          "skip": 1
+        },
+        "fail": [],
+        "skip": [
+          "T22"
+        ]
+      },
+      {
+        "run": "red-win32-debug",
+        "suite": "pending-fix",
+        "summary": {
+          "pass": 2,
+          "fail": 2,
+          "skip": 0
+        },
+        "fail": [
+          "FA2-P01",
+          "FA2-P04"
+        ],
+        "skip": []
+      },
+      {
+        "run": "red-win64-debug",
+        "suite": "default",
+        "summary": {
+          "pass": 138,
+          "fail": 15,
+          "skip": 0
+        },
+        "fail": [
+          "FA2-S05",
+          "WQ-09",
+          "WQ-10",
+          "PSL-01",
+          "PSL-02",
+          "PSL-03",
+          "PSL-05",
+          "PSL-06",
+          "STP-01",
+          "STP-02",
+          "STP-03",
+          "STP-04",
+          "STP-06",
+          "STP-07",
+          "STP-08"
+        ],
+        "skip": []
+      },
+      {
+        "run": "red-win64-debug",
+        "suite": "other",
+        "summary": {
+          "pass": 0,
+          "fail": 0,
+          "skip": 1
+        },
+        "fail": [],
+        "skip": [
+          "T22"
+        ]
+      },
+      {
+        "run": "red-win64-debug",
+        "suite": "pending-fix",
+        "summary": {
+          "pass": 2,
+          "fail": 2,
+          "skip": 0
+        },
+        "fail": [
+          "FA2-P01",
+          "FA2-P04"
+        ],
+        "skip": []
+      },
+      {
+        "run": "red-win64-fulldebug",
+        "suite": "default",
+        "summary": {
+          "pass": 137,
+          "fail": 16,
+          "skip": 0
+        },
+        "fail": [
+          "T23",
+          "FA2-S05",
+          "WQ-09",
+          "WQ-10",
+          "PSL-01",
+          "PSL-02",
+          "PSL-03",
+          "PSL-05",
+          "PSL-06",
+          "STP-01",
+          "STP-02",
+          "STP-03",
+          "STP-04",
+          "STP-06",
+          "STP-07",
+          "STP-08"
+        ],
+        "skip": []
+      },
+      {
+        "run": "red-win64-fulldebug",
+        "suite": "other",
+        "summary": {
+          "pass": 0,
+          "fail": 0,
+          "skip": 1
+        },
+        "fail": [],
+        "skip": [
+          "T22"
+        ]
+      },
+      {
+        "run": "red-win64-fulldebug",
+        "suite": "pending-fix",
+        "summary": {
+          "pass": 2,
+          "fail": 2,
+          "skip": 0
+        },
+        "fail": [
+          "FA2-P01",
+          "FA2-P04"
+        ],
+        "skip": []
+      }
+    ]
+  },
+  "regression_comparison": {
+    "verdict": "REGRESSION",
+    "configurations": [
+      "Win64/Debug",
+      "Win64/FullDebug",
+      "Win32/Debug"
+    ],
+    "findings": [
+      "T22 SKIP not listed as known for these configurations",
+      "T23 memory faults / FullDebug logs remain blocking",
+      "Win32 LFS-13 candidate failure in the compared run"
+    ]
+  },
+  "private_evidence_fingerprints": {
+    "targeted-results.jsonl": "1535da1605bdfd80fc1d7ab096d150866a966bb55abcc29cdcfd8ea0a214a282",
+    "source-evidence-audit.json": "fbc32356566c564ac4c48d804df80849781526085fc9c443df829b0383f7656f",
+    "summary.json": "5a82b64e6a46eda28bcb2aec4f4de84eb8345adcd10931a41a79a1a82e054f85"
+  },
+  "note": "Sanitized summary; original logs remain private. Executor evidence was inspected, not generated by the independent rerun."
+}
