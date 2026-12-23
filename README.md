@@ -168,6 +168,14 @@ AcpDashboardGUI.exe         # Multi-tab VCL GUI (Session Monitor + Task Queue + 
 - **One run per `TAcpAgent`**: `Start` after `Stop` on the same instance
   raises `EAcpError`. Create a new `TAcpAgent` for each run; the sessions of
   a run stay owned by its agent until the agent is freed.
+- **Stop while sessions are in use**: `Prompt`, `Cancel` and
+  `SetConfigOption` may run on other threads while `Stop` runs. A call that
+  waits for its answer fails with `EAcpJsonRpcError`; a call that starts
+  after `Stop` has begun raises `EAcpDisconnectedError` before it sends
+  anything. `Stop` does not wait for those calls, but the agent must not be
+  freed until they have returned. Do not call `Stop` or `Free` from a
+  session's `OnEvent`, from `OnDisconnected` or from a permission policy:
+  `Stop` waits for the thread those run on.
 - **OneDrive sync path**: if this repo lives under a OneDrive folder, the
   compiler may occasionally emit `Fatal: F2039 Could not create output file`.
   This is OneDrive momentarily locking the output `.exe`, not a leftover

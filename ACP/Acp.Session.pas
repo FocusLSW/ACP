@@ -38,7 +38,8 @@ type
     procedure LeavePrompt;
     function GetConfigOptions: TArray<TAcpSessionConfigOption>;
     procedure UpdateConfigOptions(const NewOptions: TArray<TAcpSessionConfigOption>);
-    function RunPrompt(const Prompt: TJSONArray; TimeoutMs: Cardinal): TAcpPromptResult;
+    function RunPrompt(Peer: TAcpJsonRpcPeer; const Prompt: TJSONArray;
+      TimeoutMs: Cardinal): TAcpPromptResult;
   public
     constructor Create(Agent: TAcpAgent; const SessionId: string);
     destructor Destroy; override;
@@ -55,7 +56,8 @@ type
     { Called on the JSON-RPC reader thread for each session/update of this
       session. Set it right after NewSession, before the first Prompt:
       assigning it while an update is being dispatched is a data race on
-      the method reference. }
+      the method reference. Do not call TAcpAgent.Stop or Free from it: Stop
+      waits for the reader thread, i.e. for this very callback. }
     property OnEvent: TAcpEventCallback read FOnEvent write FOnEvent;
     property ConfigOptions: TArray<TAcpSessionConfigOption> read GetConfigOptions;
   end;
@@ -102,7 +104,26 @@ type
 
   { One TAcpAgent instance serves exactly one run: Start, use, Stop, Free.
     Start after Stop raises EAcpError; create a new instance instead. The
-    sessions of the run stay owned by the agent until it is freed. }
+    sessions of the run stay owned by the agent until it is freed.
+
+    Stop against calls on sessions: Prompt, Cancel and SetConfigOption may
+    be running on other threads when Stop is called.
+      - A call that waits for its answer is failed by Stop
+        (EAcpJsonRpcError 'Peer stopped').
+      - A call that has started its send is refused when it reaches the
+        stopped queue (EAcpDisconnectedError).
+      - A call that starts after Stop has begun is refused before it sends
+        or allocates anything (EAcpDisconnectedError); the session state is
+        left unchanged.
+    Stop does not wait for these calls. It frees the JSON-RPC peer only when
+    no call is inside it; otherwise the last such call frees it on return.
+    Limits that remain: the agent object itself must outlive every call
+    (free it only after they have returned, e.g. after joining the threads
+    that make them); Stop must not run concurrently with another TAcpAgent
+    method (a second, overlapping Stop returns at once without waiting for
+    the first); Stop must not be called from a session callback (OnEvent),
+    from OnDisconnected or from a permission policy, because it waits for
+    the reader thread those run on. }
   TAcpAgent = class
   private
     FConfig: TAcpAgentConfig;
@@ -126,6 +147,18 @@ type
     FCancelCount: Integer;
     FErrorCount: Integer;
     FStartedOnce: Boolean;
+    { Lifetime of the JSON-RPC peer against calls on sessions, guarded by
+      FSessionsLock. Prompt, Cancel, SetConfigOption and NewSession take the
+      peer with AcquirePeer and give it back with ReleasePeer. Stop marks the
+      peer closed (new calls are refused), stops it (which wakes the calls
+      that wait for an answer) and frees it only when no call is using it;
+      otherwise the last call to give it back frees it. }
+    FPeerUsers: Integer;
+    FPeerClosed: Boolean;
+    FRetiredPeer: TAcpJsonRpcPeer;
+    FStopClaimed: Boolean;
+    function AcquirePeer: TAcpJsonRpcPeer;
+    procedure ReleasePeer;
     procedure HandleSessionUpdate(const Params: TJSONObject);
     procedure ReleaseSessionObject(Session: TAcpSession);
     procedure HandlePermissionRequest(const Id: TAcpRpcId; const Params: TJSONObject; out Result: TJSONObject);
@@ -329,6 +362,7 @@ end;
 function TAcpSession.Prompt(const Text: string; TimeoutMs: Cardinal): TAcpPromptResult;
 var
   PromptArr: TJSONArray;
+  Peer: TAcpJsonRpcPeer;
 begin
   { Entered before the array is built, so a refused call leaks nothing. }
   EnterPrompt;
@@ -336,27 +370,44 @@ begin
     { RunPrompt would refuse only after the array exists and then leak it. }
     if (FState = assClosed) or (FState = assFailed) then
       raise EAcpSessionError.Create('Session is closed or failed');
-    PromptArr := TJSONArray.Create;
-    PromptArr.Add(TJSONObject.Create
-      .AddPair('type', 'text')
-      .AddPair('text', Text));
-    Result := RunPrompt(PromptArr, TimeoutMs);
+    { After Stop has begun this raises EAcpDisconnectedError, still before
+      the array exists. }
+    Peer := FAgent.AcquirePeer;
+    try
+      PromptArr := TJSONArray.Create;
+      PromptArr.Add(TJSONObject.Create
+        .AddPair('type', 'text')
+        .AddPair('text', Text));
+      Result := RunPrompt(Peer, PromptArr, TimeoutMs);
+    finally
+      FAgent.ReleasePeer;
+    end;
   finally
     LeavePrompt;
   end;
 end;
 
 function TAcpSession.Prompt(const Prompt: TJSONArray; TimeoutMs: Cardinal): TAcpPromptResult;
+var
+  Peer: TAcpJsonRpcPeer;
 begin
   EnterPrompt;
   try
-    Result := RunPrompt(Prompt, TimeoutMs);
+    { A call refused here (closed session, or Stop has begun) has not taken
+      the array: it still belongs to the caller. }
+    Peer := FAgent.AcquirePeer;
+    try
+      Result := RunPrompt(Peer, Prompt, TimeoutMs);
+    finally
+      FAgent.ReleasePeer;
+    end;
   finally
     LeavePrompt;
   end;
 end;
 
-function TAcpSession.RunPrompt(const Prompt: TJSONArray; TimeoutMs: Cardinal): TAcpPromptResult;
+function TAcpSession.RunPrompt(Peer: TAcpJsonRpcPeer; const Prompt: TJSONArray;
+  TimeoutMs: Cardinal): TAcpPromptResult;
 var
   Params: TJSONObject;
   Response: TJSONObject;
@@ -384,7 +435,7 @@ begin
 
   StartMs := GetTickCount;
   try
-    Response := FAgent.FPeer.SendRequest('session/prompt', Params, TimeoutMs);
+    Response := Peer.SendRequest('session/prompt', Params, TimeoutMs);
     try
       Result := ParsePromptResult(Response);
     finally
@@ -429,17 +480,26 @@ begin
 end;
 
 procedure TAcpSession.Cancel;
+var
+  Peer: TAcpJsonRpcPeer;
 begin
   EnterCall(True);
   try
-    SetState(assCancelling);
-    TInterlocked.Increment(FAgent.FCancelCount);
-    if Assigned(FAgent.FAuditLog) then
-      FAgent.FAuditLog.RecordSessionState(FSessionId, 'cancelling');
-    FAgent.FPeer.SendNotification('session/cancel',
-      TJSONObject.Create.AddPair('sessionId', FSessionId));
-    if Assigned(FAgent.FAuditLog) then
-      FAgent.FAuditLog.RecordCancel(FSessionId);
+    { Taken before anything changes: a Cancel refused because Stop has
+      begun leaves the state and the counters alone. }
+    Peer := FAgent.AcquirePeer;
+    try
+      SetState(assCancelling);
+      TInterlocked.Increment(FAgent.FCancelCount);
+      if Assigned(FAgent.FAuditLog) then
+        FAgent.FAuditLog.RecordSessionState(FSessionId, 'cancelling');
+      Peer.SendNotification('session/cancel',
+        TJSONObject.Create.AddPair('sessionId', FSessionId));
+      if Assigned(FAgent.FAuditLog) then
+        FAgent.FAuditLog.RecordCancel(FSessionId);
+    finally
+      FAgent.ReleasePeer;
+    end;
   finally
     LeaveCall;
   end;
@@ -489,20 +549,27 @@ function TAcpSession.SetConfigOption(const ConfigId, Value: string): TArray<TAcp
 var
   Params: TJSONObject;
   Response: TJSONObject;
+  Peer: TAcpJsonRpcPeer;
 begin
   EnterCall(True);
   try
-    Params := TJSONObject.Create;
-    Params.AddPair('sessionId', FSessionId);
-    Params.AddPair('configId', ConfigId);
-    Params.AddPair('value', Value);
-    Response := FAgent.FPeer.SendRequest('session/set_config_option', Params,
-      FAgent.FConfig.RequestTimeoutMs);
+    { Taken before Params exists, so a refused call allocates nothing. }
+    Peer := FAgent.AcquirePeer;
     try
-      Result := ParseConfigOptions(Response);
-      UpdateConfigOptions(Result);
+      Params := TJSONObject.Create;
+      Params.AddPair('sessionId', FSessionId);
+      Params.AddPair('configId', ConfigId);
+      Params.AddPair('value', Value);
+      Response := Peer.SendRequest('session/set_config_option', Params,
+        FAgent.FConfig.RequestTimeoutMs);
+      try
+        Result := ParseConfigOptions(Response);
+        UpdateConfigOptions(Result);
+      finally
+        Response.Free;
+      end;
     finally
-      Response.Free;
+      FAgent.ReleasePeer;
     end;
   finally
     LeaveCall;
@@ -549,6 +616,10 @@ begin
     FSessionsLock.Leave;
   end;
 
+  { Normally nil: the last call that used the stopped peer has freed it. It
+    is still set only when the agent is freed while such a call runs, which
+    the contract forbids (calls must have returned before Destroy). }
+  FreeAndNil(FRetiredPeer);
   FSessions.Free;
   FSessionsLock.Free;
   FInitializeResult.Free;
@@ -737,8 +808,27 @@ var
   ExitCode: DWORD;
   ForceKilled: Boolean;
   ExitStatus: TAcpExitStatus;
+  Peer: TAcpJsonRpcPeer;
+  FreePeerNow: Boolean;
 begin
   if FState = aasStopped then Exit;
+
+  { From here on no call can take the peer: Prompt, Cancel, SetConfigOption
+    and NewSession raise EAcpDisconnectedError. Calls that already hold it
+    keep it alive (see FPeerUsers). A second Stop that overlaps this one
+    (outside the contract: Stop must not run concurrently with other
+    methods of this agent) returns at once instead of tearing down twice. }
+  FSessionsLock.Enter;
+  try
+    if FStopClaimed then
+      Exit;
+    FStopClaimed := True;
+    FPeerClosed := True;
+    Peer := FPeer;
+    FPeer := nil;
+  finally
+    FSessionsLock.Leave;
+  end;
 
   SetState(aasStopping);
 
@@ -754,10 +844,27 @@ begin
     ExitCode := FProcess.GetExitCode;
   end;
 
-  if Assigned(FPeer) then
+  if Assigned(Peer) then
   begin
-    FPeer.Stop;
-    FreeAndNil(FPeer);
+    { Joins the reader and writer threads (bounded) and fails every request
+      still waiting for an answer, which wakes the calls blocked in
+      SendRequest. Not under FSessionsLock: a callback on the reader thread
+      may take it (CloseSession) and Stop waits for that thread. }
+    Peer.Stop;
+    { Free only when no call is inside the peer. A call that took the peer
+      before Stop began may still be in its send path; it returns promptly
+      (its send is refused or its request has just been failed) and the last
+      such call frees the peer in ReleasePeer. Stop does not wait for it. }
+    FSessionsLock.Enter;
+    try
+      FreePeerNow := FPeerUsers = 0;
+      if not FreePeerNow then
+        FRetiredPeer := Peer;
+    finally
+      FSessionsLock.Leave;
+    end;
+    if FreePeerNow then
+      Peer.Free;
   end;
 
   if Assigned(FProcess) then
@@ -818,66 +925,72 @@ var
   WaitStart: Int64;
   StopEvent: TEvent;
   HeartbeatThread: TThread;
+  Peer: TAcpJsonRpcPeer;
 begin
   if FState <> aasReady then
     raise EAcpError.Create('Agent not ready');
 
-  Params := TJSONObject.Create;
-  Params.AddPair('cwd', Cwd);
-  if Assigned(McpServers) then
-    Params.AddPair('mcpServers', McpServers)
-  else
-    Params.AddPair('mcpServers', TJSONArray.Create);
-
-  { Diagnostic heartbeat: log a session_new_wait entry every 5 seconds
-    while the request is in flight. This provides audit-log evidence of
-    the pending duration so a hang is no longer silent. }
-  WaitStart := Int64(GetTickCount64);
-  StopEvent := TEvent.Create(nil, True, False, '');
-  HeartbeatThread := TThread.CreateAnonymousThread(
-    procedure
-    var
-      Elapsed: Int64;
-    begin
-      while StopEvent.WaitFor(5000) = wrTimeout do
-      begin
-        Elapsed := Int64(GetTickCount64) - WaitStart;
-        if Assigned(FAuditLog) then
-          FAuditLog.RecordSessionNewWait(Elapsed, 'pending');
-      end;
-    end);
-  HeartbeatThread.FreeOnTerminate := False;
-  HeartbeatThread.Start;
-
+  Peer := AcquirePeer;
   try
-    try
-      Response := FPeer.SendRequest('session/new', Params,
-        FConfig.SessionNewTimeoutMs, FConfig.SessionNewTimeoutMs);
-    except
-      on E: EAcpTimeoutError do
+    Params := TJSONObject.Create;
+    Params.AddPair('cwd', Cwd);
+    if Assigned(McpServers) then
+      Params.AddPair('mcpServers', McpServers)
+    else
+      Params.AddPair('mcpServers', TJSONArray.Create);
+
+    { Diagnostic heartbeat: log a session_new_wait entry every 5 seconds
+      while the request is in flight. This provides audit-log evidence of
+      the pending duration so a hang is no longer silent. }
+    WaitStart := Int64(GetTickCount64);
+    StopEvent := TEvent.Create(nil, True, False, '');
+    HeartbeatThread := TThread.CreateAnonymousThread(
+      procedure
+      var
+        Elapsed: Int64;
       begin
-        TInterlocked.Increment(FTimeoutCount);
-        TInterlocked.Increment(FErrorCount);
-        if Assigned(FAuditLog) then
+        while StopEvent.WaitFor(5000) = wrTimeout do
         begin
-          FAuditLog.RecordTimeout('', 'session/new');
-          FAuditLog.RecordError('', E.ClassName, E.Message);
+          Elapsed := Int64(GetTickCount64) - WaitStart;
+          if Assigned(FAuditLog) then
+            FAuditLog.RecordSessionNewWait(Elapsed, 'pending');
         end;
-        raise;
+      end);
+    HeartbeatThread.FreeOnTerminate := False;
+    HeartbeatThread.Start;
+
+    try
+      try
+        Response := Peer.SendRequest('session/new', Params,
+          FConfig.SessionNewTimeoutMs, FConfig.SessionNewTimeoutMs);
+      except
+        on E: EAcpTimeoutError do
+        begin
+          TInterlocked.Increment(FTimeoutCount);
+          TInterlocked.Increment(FErrorCount);
+          if Assigned(FAuditLog) then
+          begin
+            FAuditLog.RecordTimeout('', 'session/new');
+            FAuditLog.RecordError('', E.ClassName, E.Message);
+          end;
+          raise;
+        end;
+        on E: Exception do
+        begin
+          TInterlocked.Increment(FErrorCount);
+          if Assigned(FAuditLog) then
+            FAuditLog.RecordError('', E.ClassName, E.Message);
+          raise;
+        end;
       end;
-      on E: Exception do
-      begin
-        TInterlocked.Increment(FErrorCount);
-        if Assigned(FAuditLog) then
-          FAuditLog.RecordError('', E.ClassName, E.Message);
-        raise;
-      end;
+    finally
+      StopEvent.SetEvent;
+      HeartbeatThread.WaitFor;
+      HeartbeatThread.Free;
+      StopEvent.Free;
     end;
   finally
-    StopEvent.SetEvent;
-    HeartbeatThread.WaitFor;
-    HeartbeatThread.Free;
-    StopEvent.Free;
+    ReleasePeer;
   end;
 
   try
@@ -930,6 +1043,40 @@ begin
   finally
     FSessionsLock.Leave;
   end;
+end;
+
+function TAcpAgent.AcquirePeer: TAcpJsonRpcPeer;
+begin
+  FSessionsLock.Enter;
+  try
+    if FPeerClosed or (FPeer = nil) then
+      raise EAcpDisconnectedError.Create('Agent is stopped or not started: call refused');
+    Inc(FPeerUsers);
+    Result := FPeer;
+  finally
+    FSessionsLock.Leave;
+  end;
+end;
+
+procedure TAcpAgent.ReleasePeer;
+var
+  ToFree: TAcpJsonRpcPeer;
+begin
+  ToFree := nil;
+  FSessionsLock.Enter;
+  try
+    Dec(FPeerUsers);
+    if (FPeerUsers = 0) and Assigned(FRetiredPeer) then
+    begin
+      ToFree := FRetiredPeer;
+      FRetiredPeer := nil;
+    end;
+  finally
+    FSessionsLock.Leave;
+  end;
+  { Outside the lock. Stop has already stopped this peer and joined its
+    threads, so freeing it runs no callback and waits for nothing. }
+  ToFree.Free;
 end;
 
 procedure TAcpAgent.ReleaseSessionObject(Session: TAcpSession);
