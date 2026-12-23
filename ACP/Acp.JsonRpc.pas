@@ -823,14 +823,32 @@ begin
         Stop shuts the queue down first (accepted but unwritten lines are
         then discarded without a report) or the transport fails (the writer
         only logs that, the caller is not told);
-      - rejected (raises): the line was not enqueued; EAcpTransportError when
-        the queue is full, EAcpDisconnectedError when the peer is stopping.
+      - rejected (raises): the line was not enqueued (or, rarely, see the
+        wrSignaled branch below); EAcpTransportError when the queue is full,
+        EAcpDisconnectedError when the peer is stopping or the queue has
+        been shut down.
     Order: the writer writes in queue order, i.e. the order in which pushes
     completed. Lines of one calling thread keep that thread's call order;
     calls from different threads have no global call order. }
   case FWriterQueue.PushItem(Line) of
     wrSignaled:
-      ;
+      { On the RTL in use (Delphi 12, seen in the third Windows acceptance)
+        PushItem on a queue that DoShutDown has shut down returns wrSignaled
+        WITHOUT adding the item. ShutDown never becomes False again, so
+        checking it after the push catches every such line. A line that was
+        queued just before the shutdown is reported the same way; Stop
+        would discard it anyway (the writer leaves on FStopping), except in
+        the narrow case where the writer had already taken it before Stop
+        set FStopping: then it is written and the caller still sees
+        EAcpDisconnectedError. So a normal return always means "queued
+        before the shutdown"; a refusal can, rarely, cover a line that went
+        out. }
+      if FWriterQueue.ShutDown then
+      begin
+        if Assigned(FLogger) then
+          FLogger.Log(llDebug, 'Writer queue shut down: message not sent');
+        raise EAcpDisconnectedError.Create('Peer is stopping: message not sent');
+      end;
     wrTimeout:
       begin
         if Assigned(FLogger) then
