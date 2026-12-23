@@ -348,7 +348,7 @@ const
     until the thread has ended. }
   THREAD_JOIN_TIMEOUT_MS = 10000;
 begin
-  { Every step may be repeated: a Stop that a loggers exception cut short is
+  { Every step may be repeated: a Stop that a logger's exception cut short is
     run again from the top. }
   if FStopDone then Exit;
   FStopping := True;
