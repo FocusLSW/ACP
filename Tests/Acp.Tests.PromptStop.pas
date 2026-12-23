@@ -42,7 +42,7 @@ unit Acp.Tests.PromptStop;
   thread is never an expected outcome: it is recorded as a Check failure on
   that thread as well as in the asserted outcome.
 
-  PSL-01..PSL-08 are in the default suite; PSL-10..PSL-13 (rounds, bounded
+  PSL-01..PSL-09 are in the default suite; PSL-10..PSL-13 (rounds, bounded
   random scheduling, resource baseline and its negative control) are in the
   stress suite. }
 
@@ -53,7 +53,7 @@ implementation
 uses
   System.SysUtils, System.Classes, System.SyncObjs, System.JSON,
   System.Generics.Collections, Winapi.Windows,
-  Acp.TestFramework, Acp.Types, Acp.Errors, Acp.Logging, Acp.Events,
+  Acp.TestFramework, Acp.Types, Acp.Errors, Acp.Logging, Acp.Events, Acp.JsonUtils,
   Acp.Transport, Acp.Protocol, Acp.Session, Acp.TestLogger,
   Acp.SessionTestHarness, Acp.ByteStreamTransport, Acp.TestResources;
 
@@ -90,8 +90,10 @@ type
     function IsConnected: Boolean;
   end;
 
-  { Holds every outgoing line that contains Match, on its calling thread,
-    while armed. Abandon parks a held thread for good. }
+  { Holds every outgoing message whose JSON "method" member equals Method,
+    on its calling thread, while armed. Abandon parks a held thread for good.
+    The line is parsed, never matched as text: TJSONObject.ToJSON writes "/"
+    as "\/", so "session/prompt" never occurs literally in the raw line. }
   THoldGate = class
   private
     FMatch: string;
@@ -225,6 +227,23 @@ end;
 
 { THoldGate }
 
+{ The "method" member of one JSON-RPC line, '' when there is none or the
+  line is not a JSON object. }
+function MethodOf(const RawJson: string): string;
+var
+  V: TJSONValue;
+begin
+  Result := '';
+  V := TJSONObject.ParseJSONValue(RawJson);
+  try
+    if V is TJSONObject then
+      if not TryGetString(TJSONObject(V), 'method', Result) then
+        Result := '';
+  finally
+    V.Free;
+  end;
+end;
+
 constructor THoldGate.Create(const Match: string);
 begin
   inherited Create;
@@ -248,8 +267,9 @@ begin
     procedure(Direction: TAcpMessageDirection; const Timestamp: TDateTime;
       const RawJson: string)
     begin
-      if (Direction = mdClientToAgent) and (Pos(FMatch, RawJson) > 0) and
-         (TInterlocked.CompareExchange(FArmed, 0, 0) = 1) then
+      if (Direction = mdClientToAgent) and
+         (TInterlocked.CompareExchange(FArmed, 0, 0) = 1) and
+         (MethodOf(RawJson) = FMatch) then
       begin
         TInterlocked.Increment(FEntered);
         FEnteredEvent.SetEvent;
@@ -424,10 +444,10 @@ type
 function HeldMatch(Kind: THeldKind): string;
 begin
   case Kind of
-    hkPrompt: Result := '"method":"session/prompt"';
-    hkCancel: Result := '"method":"session/cancel"';
+    hkPrompt: Result := 'session/prompt';
+    hkCancel: Result := 'session/cancel';
   else
-    Result := '"method":"session/set_config_option"';
+    Result := 'session/set_config_option';
   end;
 end;
 
@@ -792,6 +812,32 @@ begin
     end;
     A.Free;
     B.Free;
+  end;
+end;
+
+{ Control for the hold gate's matcher: the product's JSON writer escapes
+  "/" as "\/", which a text match missed (second Windows acceptance). The
+  matcher must see the method name in every spelling the writer may use,
+  and nothing else. }
+procedure Test_Psl09_GateMatcherReadsTheMethodMember;
+var
+  Obj: TJSONObject;
+begin
+  CheckEquals('session/prompt', MethodOf('{"jsonrpc":"2.0","id":3,"method":"session\/prompt","params":{}}'),
+    'escaped solidus');
+  CheckEquals('session/cancel', MethodOf('{"jsonrpc":"2.0","method":"session/cancel"}'),
+    'plain solidus');
+  CheckEquals('', MethodOf('{"jsonrpc":"2.0","id":3,"result":{"text":"session/prompt"}}'),
+    'a response that only mentions the name in its payload');
+  CheckEquals('', MethodOf('not json'), 'a line that is not JSON');
+  Obj := TJSONObject.Create;
+  try
+    Obj.AddPair('jsonrpc', '2.0');
+    Obj.AddPair('method', 'session/set_config_option');
+    CheckEquals('session/set_config_option', MethodOf(Obj.ToJSON),
+      'what TJSONObject.ToJSON writes on this compiler (' + Obj.ToJSON + ')');
+  finally
+    Obj.Free;
   end;
 end;
 
@@ -1172,6 +1218,8 @@ initialization
     SUITE_DEFAULT, Test_Psl07_CallbackRunsWhileStopRuns);
   RegisterTest('PSL-08', 'stopping one agent leaves an independent agent working',
     SUITE_DEFAULT, Test_Psl08_IndependentAgents);
+  RegisterTest('PSL-09', 'control: the hold gate matches the parsed method member',
+    SUITE_DEFAULT, Test_Psl09_GateMatcherReadsTheMethodMember);
   RegisterTest('PSL-10', '200 rounds of each controlled Prompt/Stop case',
     SUITE_STRESS, Test_Psl10_ControlledRounds);
   RegisterTest('PSL-11', '200 rounds of a prompt loop against a randomly timed Stop',
