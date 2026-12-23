@@ -1,0 +1,112 @@
+# 复核交接：生命周期与挂死修复（2026-12-23）
+
+供另一个 agent 独立复核。本文可单独阅读。**发布结论：NO-GO；全量基线比较：REGRESSION。**
+
+标记：**[自测]** 仅执行者运行过；**[已独立复核]** Codex 另行重建或核对过（见 REPORT.md，只覆盖到 `58b9e83`）。
+
+## 1. 版本
+
+| 项 | 提交 |
+|---|---|
+| 基点 | `29fa7960c92b69bb3282280b8108c6dab4c3eea8` |
+| 绿分支 `duet/lifecycle-stability`，本轮测试 | `53cbe16e1782eff2dd576d53ebad44f9e3ec8476`（之后只改文档） |
+| 绿产品代码最后改动 | `4b9f09dfc1384501234c70fb4f7ef2dab7e4dd8b` |
+| 红分支 `duet/lifecycle-stability-red` | `e4ee3ba7d17aa639e7517a2f1b5a4d539daef5f0` |
+
+红绿 `Tests/` 与 `AcpTestSuite.dpr` 一致；红版不含任何产品修复。环境：Windows，Delphi 12（dcc32/dcc64）。三配置：Win64 Debug、Win64 FullDebug、Win32 Debug。
+
+## 2. 结论与证据
+
+### C1 在途调用与发送队列（`a5c8303`、`7e1e143`）
+- 用例 PSL-01..13、WQ-01..10。验收提交：绿 `0c41805`，红 `f78bc60`。
+- 预期与实测一致：绿全过；红 PSL-01/02/03/05/06、WQ-09/10 失败。
+- 全量（通过/失败/跳过）绿 146/3/1、146/3/1、145/4/1；红 139/10/1、138/11/1、138/11/1；基点 133/3/1、133/3/1、132/4/1。[自测]
+
+### C2 D1：本 agent 读/写线程上的 Stop/Free 抛 `EAcpError`（`ea03efd`）
+- 文件 `ACP/Acp.Session.pas`、`ACP/Acp.JsonRpc.pas`。用例 STP-01..05（05 是对照：停另一个 agent 允许）。
+- 绿通过；红 STP-01..04 失败，STP-05 通过。三配置定向 3 次。[自测]；绿定向 1 次及构建 [已独立复核]。
+- 这是对外行为变化，**所有者未最终确认**。回调里 `FreeAndNil` 会丢失引用。
+
+### C3 D2：join 超时后保留整个 agent，线程结束后回收（`ea03efd`）
+- 用例 STP-06..08（模拟 transport）、STP-10、STP-11（真实子进程）。
+- 绿通过；红失败（释放了运行中线程仍在用的内容）。[自测]；STP-06..08 绿 1 次 [已独立复核]。
+- 4 是拒绝新 `Start` 的阈值，**不是全局上限**：已启动的 agent 仍可让积压超过 4。策略待所有者确认。
+
+### C4 子进程不读 stdin 时 Stop 挂死（`4b9f09d`，`ACP/Acp.StdioTransport.pas`）[自测]
+- 原因：同步管道有未完成 `WriteFile` 时 `CloseHandle` 阻塞（独立探针实测，写方向）。
+- 修复：`CancelIoEx` 直到写线程离开 `SendLine`，再关句柄；5 s 仍不行则不关。
+- STP-09：绿约 2 s 返回；红 30 s 不返回。
+
+### C5 其他进程持有 stderr 时 Stop 挂死（`4b9f09d`，`ACP/Acp.Process.pas`）[自测]
+- 修复：取消挂起的读，读线程退出后再关。
+- STP-12：绿十几毫秒返回；红 20 s 不返回。
+
+### C6 stderr 线程上的 Stop/Free（本轮，未改产品代码）[自测]
+- `TAcpAgent`、`TAcpProcess` 没有设置 stderr `OnLine` 的途径；通过 agent，用户代码只能经日志器在该线程上运行。测试即在记录 `STDERR:` 行时调用。
+- STP-13（Stop）、STP-14（Free）：预期与实测均为红绿通过。绿约 16 ms；红约 5 s（等待自身超时）。
+
+### C7 两个“放弃关闭”分支（本轮，未改产品代码）[自测]
+- STP-15：写线程停在 `SendLine` 内（由日志器挂住，不是让 `CancelIoEx` 本身失败）。绿：`Close` 约 5 s 返回、记 llError、写端保持打开、析构时关闭。
+- STP-16：stderr 读线程被日志器挂住。绿：`Stop` 约 5 s 返回、记警告、线程结束时才关管道（用本进程管道句柄计数观察）。
+- 预期与实测一致：绿通过；红失败。红版没有这两个分支，**失败只说明行为不同，不是缺陷证据**。
+
+## 3. 最新三配置结果（绿 `53cbe16`，红 `e4ee3ba`）[自测]
+
+| 版本 | Win64 Debug | Win64 FullDebug | Win32 Debug |
+|---|---|---|---|
+| 绿 | 162/3/1 | 162/3/1 | 161/4/1 |
+| 红 | 142/23/1 | 142/23/1 | 141/24/1 |
+
+- 绿失败：FA2-S05、FA2-P01（非 FullDebug）、FA2-P04、T23（FullDebug、Win32）；跳过 T22（无符号链接权限）。
+- STP-13..16 定向 3 次，三配置与第 2 节一致。更早用例的定向 3 次见 TEST_MATRIX.md 第 6、7 节。
+- 压力 PSL-10..13：本轮未重跑（产品代码自 `4b9f09d` 未变）；`4b9f09d` 上绿 12/12，红各配置 PSL-10/11 中 1 至 2 项失败。
+- 绿 FullDebug 唯一 FastMM 日志来自 T23，泄漏清单与基点一致。运行后无残留进程，定向前后二进制哈希不变。
+- 基线比较阻塞项只有两侧同样失败/跳过的 FA2-S05、T22、T23（含日志）。比较结果仍是 REGRESSION。
+- LFS-13 间歇失败：本次全量三配置通过。此前 Win64 Debug 单独 100 次，基点 6、绿 6（有逐次日志）；更早 Win32 的 21/18 没有逐次日志。
+
+## 4. 复现
+
+在对应分支的干净检出根目录执行；`<out>`、`<FastMM4>`、`<repo>` 自行指定。
+
+```
+tools\windows\validate.cmd -OutDir <out>\win64-debug
+tools\windows\validate.cmd -Configuration FullDebug -FastMM4Dir <FastMM4> -OutDir <out>\win64-fulldebug
+tools\windows\validate.cmd -Platform Win32 -OutDir <out>\win32-debug
+<out>\win64-debug\bin\AcpTestSuite.exe --suite=all --run-one=STP-09 --isolate --timeout-ms=300000 --data-dir=<repo>\Tests
+python -I tools\regress\compare_runs.py --baseline <基点输出> --candidate <绿输出> --base-commit <基点提交> --candidate-commit <绿提交> --json-out compare.json
+```
+
+比较工具要求工作区干净。红版带挂起线程的用例在 FullDebug 下写泄漏报告，单个约 1 分钟。
+
+## 5. 证据位置与指纹 [自测]
+
+原始日志含本机路径，未推送，保存在执行者机器的工作目录 `<WORK>`（`<WORK>/out/`）下。SHA-256 前 16 位：
+
+| 文件 | SHA-256 |
+|---|---|
+| r2/targeted/results.jsonl（D1/D2） | 70de68deaa288d16 |
+| r2/stress/results.jsonl | e8f1a9a6b529ef83 |
+| r3/targeted/results.jsonl（挂死修复） | 5ce65249e5b09e4d |
+| r3/stress/results.jsonl | 928de1c2b12ec532 |
+| r5/targeted/results.jsonl（本轮） | cb3d0acdea593160 |
+| r5/compare-win64-debug.json | 7eb1f0b2a94e7897 |
+| r5/compare-win64-fulldebug.json | cac99cadebb54015 |
+| r5/compare-win32-debug.json | 7eb2204880683b1a |
+| r3/lfs13-base-win64.log | 2b2f4b94bc21b15d |
+| r3/lfs13-green-win64.log | d4491e58f8041040 |
+
+## 6. 未覆盖或未核实
+
+- `4b9f09d` 与 `53cbe16` 没有独立复核。
+- 放弃线程时，若线程恰好在超时判断和设置 `FreeOnTerminate` 之间结束，线程对象和句柄可能泄漏（读代码得出，未测，沿用原有写法）。
+- 单元 finalization 与 DLL 卸载时的回收路径未验证；DLL 卸载时仍有线程在跑可能崩溃（推断）。
+- 直接使用 `TAcpJsonRpcPeer` 且线程未结束时释放，无保护。
+- 回调指向的外部对象（窗体、裸对象、非引用计数 logger 目标）不受保护；线程永不结束时保留到进程退出。
+- Release 配置、Delphi 11.3、真实后端、soak、T22、Linux 静态检查与模型、`hash_inputs` 清单未运行。`INPUT_MANIFEST.json` 和 `evidence/linux/` 属于旧候选 `7e1e143`。
+
+## 7. 建议复核重点
+
+1. `Close` 取消循环与 `SendLine` 的交错，以及放弃分支恢复句柄后与析构的关系。
+2. `TAcpProcess.Stop` 中 `FClosePipeOnDestroy`/`FreeOnTerminate` 的顺序。
+3. STP-16 的句柄计数方法是否可靠。
+4. 在独立环境重跑 STP-09、STP-12 的红绿对照。

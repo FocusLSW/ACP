@@ -14,7 +14,7 @@
     "candidate_code_commit": "4b9f09dfc1384501234c70fb4f7ef2dab7e4dd8b",
     "reviewed_commit": "58b9e830d3fc93ef47e8b48d009885f5bd643cb2",
     "red_branch": "duet/lifecycle-stability-red",
-    "red_commit": "973cb61b5b43a15cc2fbe20c4a92fd8afa8a2649",
+    "red_commit": "e4ee3ba7d17aa639e7517a2f1b5a4d539daef5f0",
     "fix_commits": [
       "a5c8303",
       "7e1e143",
@@ -23,7 +23,8 @@
     ],
     "test_cleanup_commit": "e433300",
     "after_candidate": "documentation only",
-    "reviewed_commit_note": "independent review covers 58b9e83 only, not 4b9f09d"
+    "reviewed_commit_note": "independent review covers 58b9e83 only, not 4b9f09d",
+    "test_head_commit": "53cbe16e1782eff2dd576d53ebad44f9e3ec8476"
   },
   "environment": {
     "windows_validation": "Windows, Delphi 12 dcc32/dcc64",
@@ -35,6 +36,12 @@
     "latest_linux_checks": "NOT_RUN (historical Linux evidence belongs to 7e1e143)"
   },
   "checks": [
+    {
+      "id": "executor-53cbe16-branches",
+      "status": "PASS",
+      "tests": "STP-13..16, three repetitions, three configurations",
+      "independent_rerun": false
+    },
     {
       "id": "executor-4b9f09d-targeted",
       "status": "PASS",
@@ -153,6 +160,7 @@
     "D9 PR decision"
   ],
   "evidence": [
+    "VERIFICATION_HANDOFF.md",
     "REPORT.md",
     "evidence/windows-d1d2-summary.json",
     "DECISIONS.md",
