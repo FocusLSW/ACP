@@ -11,17 +11,19 @@
   },
   "output": {
     "branch": "duet/lifecycle-stability",
-    "candidate_code_commit": "e433300765234c0f504cd9692bf2099dfa6d1ee2",
+    "candidate_code_commit": "4b9f09dfc1384501234c70fb4f7ef2dab7e4dd8b",
     "reviewed_commit": "58b9e830d3fc93ef47e8b48d009885f5bd643cb2",
     "red_branch": "duet/lifecycle-stability-red",
-    "red_commit": "0fbaa537358e5d8db87133e55df5a622afa0d314",
+    "red_commit": "973cb61b5b43a15cc2fbe20c4a92fd8afa8a2649",
     "fix_commits": [
       "a5c8303",
       "7e1e143",
-      "ea03efd"
+      "ea03efd",
+      "4b9f09d"
     ],
     "test_cleanup_commit": "e433300",
-    "after_candidate": "documentation only; this status update does not change tested code"
+    "after_candidate": "documentation only",
+    "reviewed_commit_note": "independent review covers 58b9e83 only, not 4b9f09d"
   },
   "environment": {
     "windows_validation": "Windows, Delphi 12 dcc32/dcc64",
@@ -34,9 +36,16 @@
   },
   "checks": [
     {
+      "id": "executor-4b9f09d-targeted",
+      "status": "PASS",
+      "per_configuration": "93/93 green; red 54 expected failures, 6 controls",
+      "independent_rerun": false
+    },
+    {
       "id": "independent-build-red-green",
       "status": "PASS",
-      "count": 24
+      "count": 24,
+      "commit": "e433300"
     },
     {
       "id": "independent-green-targeted",
@@ -45,26 +54,30 @@
       "total": "81/81",
       "fastmm_logs": 0,
       "leftover_processes": 0,
-      "binary_hashes_unchanged": true
+      "binary_hashes_unchanged": true,
+      "commit": "e433300"
     },
     {
       "id": "executor-green-targeted",
       "status": "PASS",
       "source": "executor original JSON inspected by Codex",
       "per_configuration": "81/81, three repetitions per test",
-      "total": "243/243"
+      "total": "243/243",
+      "commit": "e433300"
     },
     {
       "id": "executor-red-targeted",
       "status": "EXPECTED_FAIL",
       "per_configuration": "42 expected failures, 6 passing controls",
-      "source": "executor original JSON inspected by Codex"
+      "source": "executor original JSON inspected by Codex",
+      "commit": "e433300"
     },
     {
       "id": "executor-stress",
       "status": "PASS",
       "per_configuration": "4/4",
-      "independent_rerun": false
+      "independent_rerun": false,
+      "commit": "e433300"
     },
     {
       "id": "full-regression-comparison",
@@ -91,7 +104,12 @@
     },
     {
       "id": "real-process-stuck-pipe-D2",
-      "status": "NOT_RUN"
+      "status": "PASS",
+      "source": "executor only",
+      "commit": "4b9f09d",
+      "per_configuration": "STP-09..12, three repetitions",
+      "independent_rerun": false,
+      "details": "TEST_MATRIX.md section 7"
     },
     {
       "id": "soak",
@@ -119,8 +137,7 @@
       "strict_global_backlog_limit": false,
       "remaining": [
         "external callback targets not protected",
-        "threads may never exit",
-        "real-process stuck pipe not tested"
+        "threads may never exit"
       ]
     }
   },
