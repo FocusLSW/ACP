@@ -37,3 +37,7 @@ The deferred test and documentation findings above can be addressed without chan
 ## Scope
 
 Work on a separate development branch. Do not merge to main, publish a release, change global configuration, or start external model services without further authorization. Produce commits, reproducible commands, actual exit codes, and clear tested/not-tested boundaries. Remote synchronization of this handoff is authorized; subsequent pushes or merges need their own task authorization.
+
+## Detailed next-stage task
+
+Read [DUET_NEXT_TASK.md](DUET_NEXT_TASK.md) for the full phased assignment, acceptance criteria, decision boundaries, and release-readiness roadmap.
