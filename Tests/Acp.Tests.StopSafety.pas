@@ -12,6 +12,12 @@ unit Acp.Tests.StopSafety;
                 alive, also across Free, and is reclaimed once it has ended.
     STP-08      Such agents are limited: Start is refused while four of them
                 still have a running thread.
+    STP-09      A real child process that stops reading its stdin, so the
+                writer blocks in the pipe: Stop still returns, ends the child
+                and fails the waiting call.
+    STP-10..11  As STP-06 and STP-08 with real child processes and pipes.
+    STP-12      Something else still holds the child's stderr pipe (a
+                grandchild): Stop returns all the same.
 
   Only the public API is used, so the same tests run against a build without
   the fix. Lifetimes are observed with counters, never by reading objects that
@@ -28,7 +34,8 @@ interface
 implementation
 
 uses
-  System.SysUtils, System.Classes, System.SyncObjs, Winapi.Windows,
+  System.SysUtils, System.Classes, System.SyncObjs, System.IOUtils,
+  Winapi.Windows,
   Acp.TestFramework, Acp.Types, Acp.Errors, Acp.Events, Acp.Transport,
   Acp.Permissions, Acp.Session, Acp.TestLogger, Acp.SessionTestHarness,
   Acp.ByteStreamTransport;
@@ -682,6 +689,375 @@ begin
   end;
 end;
 
+{ ---- a real child that stops reading its stdin ---- }
+
+procedure Test_Stp09_ChildStopsReadingStdin;
+const
+  STOP_BOUND_MS = 30000;   // two join bounds and the process shutdown
+var
+  Config: TAcpAgentConfig;
+  Log: ITestLogRecorder;
+  Agent: TAcpAgent;
+  Session: TAcpSession;
+  Exe: string;
+  Child: THandle;
+  Prompt, Stopper: TCall;
+  Returned, Ended: Boolean;
+  Sent: Integer;
+  Tick, StopMs: UInt64;
+  Big: string;
+begin
+  Exe := IncludeTrailingPathDelimiter(TestExeDir) + 'FakeAgent.exe';
+  if not FileExists(Exe) then
+    Exe := IncludeTrailingPathDelimiter(TestExeDir) + 'Tests\FakeAgent.exe';
+  if not FileExists(Exe) then
+    Skip('FakeAgent.exe not built');
+
+  Log := NewTestLogRecorder;
+  { What a writer whose pipe is taken away may log. }
+  Log.ExpectError('Writer error');
+  Log.ExpectError(ABANDON_LOG);
+  Config := TAcpAgentConfig.Default;
+  Config.Executable := Exe;
+  Config.Arguments := ['--mode=stall-stdin'];
+  Config.WorkingDirectory := TestTempDir;
+  Config.WorkspaceRoot := TestTempDir;
+  Config.AuditLogDir := '-';
+  Config.ShutdownTimeoutMs := 2000;
+  Agent := TAcpAgent.Create(Config, Log);
+  Child := 0;
+  Prompt := nil;
+  Stopper := nil;
+  try
+    Agent.Start;
+    Session := Agent.NewSession(TestTempDir);
+    Child := OpenProcess(SYNCHRONIZE or PROCESS_TERMINATE, False, Agent.ProcessId);
+    Check(Child <> 0, 'the child process is open');
+    Sent := Log.CountContaining('SEND ');
+    Big := StringOfChar('x', 4 * 1024 * 1024);
+    Prompt := TCall.Create(procedure begin Session.Prompt(Big, 90000).Free; end);
+    Sleep(2000);
+    CheckEquals(Sent, Log.CountContaining('SEND '),
+      'the large message is still being written (the pipe is full)');
+    Check(not Prompt.Joined(0), 'the prompt is waiting');
+
+    Tick := GetTickCount64;
+    Stopper := TCall.Create(procedure begin Agent.Stop; end);
+    Returned := Stopper.Joined(STOP_BOUND_MS);
+    StopMs := GetTickCount64 - Tick;
+    if not Returned then
+    begin
+      { Break the pipe from outside, so the test can end cleanly. }
+      TerminateProcess(Child, 9);
+      Stopper.Joined(STOP_BOUND_MS);
+    end;
+    Writeln('STP-09 Stop ms=', StopMs, ' returned=', Returned,
+      ' left-running-logged=', Log.CountContaining('JSON-RPC thread did not exit'));
+    Check(Returned, 'Stop returns although the write to the child is blocked');
+    CheckEquals('', Stopper.Outcome, 'Stop does not raise');
+    CheckEquals(0, Log.CountContaining('JSON-RPC thread did not exit'), 'no thread is left running');
+    Ended := WaitForSingleObject(Child, 5000) = WAIT_OBJECT_0;
+    Check(Ended, 'the child process has ended');
+    Check(Prompt.Joined(10000), 'the waiting prompt has returned');
+    Check(Prompt.Outcome <> '', 'the waiting prompt failed');
+    FreeAndNil(Agent);
+    Log.CheckNoUnexpectedErrors('agent error log');
+  finally
+    if Child <> 0 then
+    begin
+      if WaitForSingleObject(Child, 0) <> WAIT_OBJECT_0 then
+        TerminateProcess(Child, 9);
+      CloseHandle(Child);
+    end;
+    if Assigned(Stopper) and Stopper.Joined(STOP_BOUND_MS) and
+       ((Prompt = nil) or Prompt.Joined(STOP_BOUND_MS)) then
+    begin
+      Stopper.Free;
+      Prompt.Free;
+      Agent.Free;
+    end
+    else if Stopper = nil then
+    begin
+      if (Prompt = nil) or Prompt.Joined(STOP_BOUND_MS) then
+      begin
+        Prompt.Free;
+        Agent.Free;
+      end;
+    end;
+  end;
+end;
+
+{ ---- real child processes: a callback that outlasts Stop ---- }
+
+function FakeAgentPath: string;
+begin
+  Result := IncludeTrailingPathDelimiter(TestExeDir) + 'FakeAgent.exe';
+  if not FileExists(Result) then
+    Result := IncludeTrailingPathDelimiter(TestExeDir) + 'Tests\FakeAgent.exe';
+  if not FileExists(Result) then
+    Skip('FakeAgent.exe not built');
+end;
+
+function RealConfig(const Mode: string): TAcpAgentConfig;
+begin
+  Result := TAcpAgentConfig.Default;
+  Result.Executable := FakeAgentPath;
+  Result.Arguments := ['--mode=' + Mode];
+  Result.WorkingDirectory := TestTempDir;
+  Result.WorkspaceRoot := TestTempDir;
+  Result.AuditLogDir := '-';
+  Result.ShutdownTimeoutMs := 2000;
+end;
+
+type
+  { One agent with its own FakeAgent.exe, a reader thread held in OnEvent and
+    a Prompt waiting for its answer. }
+  TRealRig = class
+  public
+    Log: ITestLogRecorder;
+    Counters: TCounters;
+    Gate: TGate;
+    Finished: TEvent;
+    Agent: TAcpAgent;
+    Callback: TAcpEventCallback;
+    Child: THandle;
+    Prompt, Stopper: TCall;
+    Leak: Boolean;
+    constructor Create;
+    destructor Destroy; override;
+    procedure HoldReader;
+    procedure BeginStop;
+    function ChildEnded(TimeoutMs: Cardinal): Boolean;
+  end;
+
+constructor TRealRig.Create;
+begin
+  inherited Create;
+  Log := NewTestLogRecorder;
+  Log.ExpectError(ABANDON_LOG);
+  Counters := TCounters.Create;
+  Gate := TGate.Create;
+  Finished := TEvent.Create(nil, True, False, '');
+  Agent := TAcpAgent.Create(RealConfig('normal'), Log);
+  Agent.PermissionPolicy := TProbePolicy.Create(Counters, nil);
+end;
+
+procedure TRealRig.HoldReader;
+var
+  S: TAcpSession;
+  G: TGate;
+  F: TEvent;
+  Armed: ^Integer;
+begin
+  Agent.Start;
+  S := Agent.NewSession(TestTempDir);
+  Child := OpenProcess(SYNCHRONIZE or PROCESS_TERMINATE, False, Agent.ProcessId);
+  Check(Child <> 0, 'the child process is open');
+  G := Gate;
+  F := Finished;
+  Callback :=
+    procedure(const Event: TAcpEvent)
+    begin
+      G.Hold;
+      S.GetState;          // what a late callback may still do
+      F.SetEvent;
+    end;
+  S.OnEvent := Callback;
+  Prompt := TCall.Create(procedure begin S.Prompt('hello', 60000).Free; end);
+  Check(Gate.WaitEntered, 'the reader thread is held');
+end;
+
+procedure TRealRig.BeginStop;
+var
+  A: TAcpAgent;
+begin
+  A := Agent;
+  Stopper := TCall.Create(procedure begin A.Stop; end);
+end;
+
+function TRealRig.ChildEnded(TimeoutMs: Cardinal): Boolean;
+begin
+  Result := WaitForSingleObject(Child, TimeoutMs) = WAIT_OBJECT_0;
+end;
+
+destructor TRealRig.Destroy;
+begin
+  if Child <> 0 then
+  begin
+    if not ChildEnded(0) then
+      TerminateProcess(Child, 9);
+    CloseHandle(Child);
+  end;
+  if not Leak then
+  begin
+    Gate.Open;
+    if Assigned(Stopper) then
+      Stopper.WaitFor;
+    if Assigned(Prompt) then
+      Prompt.WaitFor;
+    Stopper.Free;
+    Prompt.Free;
+    Agent.Free;
+    Callback := nil;
+    Log := nil;
+    Finished.Free;
+    Gate.Free;
+    Counters.Free;
+  end;
+  inherited;
+end;
+
+procedure RunRealStuck(Count: Integer);
+var
+  Rigs: TArray<TRealRig>;
+  Extra: TAcpAgent;
+  ExtraLog: ITestLogRecorder;
+  Outcome: string;
+  Unsafe: Boolean;
+  I: Integer;
+  C: TCounters;
+  Tick: UInt64;
+begin
+  SetLength(Rigs, Count);
+  Unsafe := False;
+  Extra := nil;
+  try
+    for I := 0 to Count - 1 do
+    begin
+      Rigs[I] := TRealRig.Create;
+      Rigs[I].HoldReader;
+    end;
+    Tick := GetTickCount64;
+    for I := 0 to Count - 1 do
+      Rigs[I].BeginStop;
+    for I := 0 to Count - 1 do
+      Check(Rigs[I].Stopper.Joined(RETURN_BOUND_MS), 'Stop returned');
+    Writeln('real stuck stop ms=', GetTickCount64 - Tick);
+    for I := 0 to Count - 1 do
+    begin
+      CheckEquals('', Rigs[I].Stopper.Outcome, 'Stop does not raise');
+      CheckEquals(1, Rigs[I].Log.CountContaining('Reader thread did not exit'),
+        'the join timed out on the held reader');
+      Check(Rigs[I].ChildEnded(5000), 'the child process has ended');
+      Check(Rigs[I].Prompt.Joined(10000), 'the waiting prompt has returned');
+      Check(Rigs[I].Prompt.Outcome <> '', 'the waiting prompt failed');
+    end;
+    for I := 0 to Count - 1 do
+    begin
+      FreeAndNil(Rigs[I].Agent);
+      if Rigs[I].Counters.Policies <> 0 then
+        Unsafe := True;
+    end;
+    if Unsafe then
+    begin
+      for I := 0 to Count - 1 do
+      begin
+        Rigs[I].Gate.Abandon;
+        Rigs[I].Leak := True;
+      end;
+      Check(False, 'Free released what a still running thread uses');
+    end;
+    if Count >= 4 then
+    begin
+      ExtraLog := NewTestLogRecorder;
+      Extra := TAcpAgent.Create(RealConfig('normal'), ExtraLog);
+      Outcome := '';
+      try
+        Extra.Start;
+      except
+        on E: Exception do
+          Outcome := E.ClassName;
+      end;
+      CheckEquals('EAcpError', Outcome, 'Start is refused while four agents are stuck');
+      CheckEquals(0, Integer(Extra.ProcessId), 'no child process was started');
+    end;
+    for I := 0 to Count - 1 do
+      Rigs[I].Gate.Open;
+    for I := 0 to Count - 1 do
+    begin
+      Check(Rigs[I].Finished.WaitFor(5000) = wrSignaled, 'the late callback finished');
+      C := Rigs[I].Counters;
+      Check(WaitUntil(
+        function: Boolean
+        begin
+          TAcpAgent.Create.Free;
+          Result := C.Policies = 1;
+        end, RECLAIM_BOUND_MS), 'the stuck agent is reclaimed');
+      Rigs[I].Log.CheckNoUnexpectedErrors('agent error log');
+    end;
+    if Assigned(Extra) then
+    begin
+      Extra.Start;         // accepted again
+      Extra.Stop;
+    end;
+  finally
+    Extra.Free;
+    for I := 0 to Count - 1 do
+      Rigs[I].Free;
+  end;
+end;
+
+procedure Test_Stp10_RealChildCallbackOutlastsStop;
+begin
+  RunRealStuck(1);
+end;
+
+procedure Test_Stp11_RealChildrenAreLimited;
+begin
+  RunRealStuck(4);
+end;
+
+{ ---- the stderr pipe stays open after the child has gone ---- }
+
+procedure Test_Stp12_StderrHeldByGrandchild;
+const
+  STOP_BOUND_MS = 20000;
+var
+  Log: ITestLogRecorder;
+  Agent: TAcpAgent;
+  Stopper: TCall;
+  PidFile: string;
+  Holder: THandle;
+  Returned: Boolean;
+  Tick: UInt64;
+begin
+  PidFile := IncludeTrailingPathDelimiter(TestTempDir) + 'stderr-holder.pid';
+  System.SysUtils.DeleteFile(PidFile);
+  Log := NewTestLogRecorder;
+  Agent := TAcpAgent.Create(RealConfig('stderr-holder'), Log);
+  Holder := 0;
+  Stopper := nil;
+  try
+    Agent.Start;
+    Check(FileExists(PidFile), 'the grandchild was started');
+    Holder := OpenProcess(SYNCHRONIZE or PROCESS_TERMINATE, False,
+      StrToInt(Trim(TFile.ReadAllText(PidFile))));
+    Check(Holder <> 0, 'the grandchild is open');
+    Check(WaitForSingleObject(Holder, 0) = WAIT_TIMEOUT, 'the grandchild is running');
+    Tick := GetTickCount64;
+    Stopper := TCall.Create(procedure begin Agent.Stop; end);
+    Returned := Stopper.Joined(STOP_BOUND_MS);
+    Writeln('STP-12 Stop ms=', GetTickCount64 - Tick, ' returned=', Returned);
+    Check(Returned, 'Stop returns although stderr is still held');
+    CheckEquals('', Stopper.Outcome, 'Stop does not raise');
+    Log.CheckNoUnexpectedErrors('agent error log');
+  finally
+    { Ending the grandchild breaks the pipe: releases a Stop that is stuck. }
+    if Holder <> 0 then
+    begin
+      TerminateProcess(Holder, 9);
+      { Its working directory is the temp folder the runner removes. }
+      WaitForSingleObject(Holder, 5000);
+      CloseHandle(Holder);
+    end;
+    if (Stopper = nil) or Stopper.Joined(STOP_BOUND_MS) then
+    begin
+      Stopper.Free;
+      Agent.Free;
+    end;
+  end;
+end;
+
 initialization
   RegisterTest('STP-01', 'Stop from OnEvent is refused and tears nothing down',
     SUITE_DEFAULT, Test_Stp01_StopFromOnEvent);
@@ -699,5 +1075,13 @@ initialization
     SUITE_DEFAULT, Test_Stp07_WriteOutlastsStop);
   RegisterTest('STP-08', 'agents stuck in Stop are limited and reclaimed',
     SUITE_DEFAULT, Test_Stp08_AbandonedAgentsAreLimited);
+  RegisterTest('STP-09', 'a child that stops reading stdin does not hang Stop',
+    SUITE_DEFAULT, Test_Stp09_ChildStopsReadingStdin);
+  RegisterTest('STP-10', 'real child: a callback that outlasts Stop keeps what it uses',
+    SUITE_DEFAULT, Test_Stp10_RealChildCallbackOutlastsStop);
+  RegisterTest('STP-11', 'real children: stuck agents are limited and reclaimed',
+    SUITE_DEFAULT, Test_Stp11_RealChildrenAreLimited);
+  RegisterTest('STP-12', 'a grandchild holding stderr does not hang Stop',
+    SUITE_DEFAULT, Test_Stp12_StderrHeldByGrandchild);
 
 end.
