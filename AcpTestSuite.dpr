@@ -37,6 +37,7 @@ uses
   Acp.MemoryTransport in 'Tests\Acp.MemoryTransport.pas',
   Acp.TestLogger in 'Tests\Acp.TestLogger.pas',
   Acp.TestFramework in 'Tests\Acp.TestFramework.pas',
+  Acp.TestResources in 'Tests\Acp.TestResources.pas',
   Acp.Tests.Legacy in 'Tests\Acp.Tests.Legacy.pas',
   Acp.Test.ScriptEngine in 'Tests\Acp.Test.ScriptEngine.pas',
   Acp.Tests.FakeAgentV2 in 'Tests\Acp.Tests.FakeAgentV2.pas',

@@ -3,21 +3,32 @@ unit Acp.Tests.WriterQueue;
 { The bounded writer queue of TAcpJsonRpcPeer must never lose a message
   silently (queue-full remediation).
 
-  Contract under test: every SendNotification / SendRequest / SendResponse /
-  SendErrorResponse call either
-    - returns normally  -> the line is accepted and WILL reach the transport,
-                           in call order, or
-    - raises            -> the line is NOT sent (EAcpTransportError when the
-                           queue is full, EAcpDisconnectedError when the peer
-                           is stopping).
+  Contract under test (what a send call reports, nothing more):
+    - a call that returns normally has ACCEPTED its line into the bounded
+      queue. It does not prove delivery: the writer thread writes the line
+      later, unless Stop discards it first (accepted but unwritten lines are
+      dropped by Stop without a report) or the transport fails (the writer
+      only logs that failure);
+    - a call that raises did NOT enqueue its line (EAcpTransportError when
+      the queue is full, EAcpDisconnectedError when the peer is stopping).
+  Order: the queue is FIFO in the order the pushes complete. Lines of ONE
+  producer thread are therefore written in that thread's call order; calls
+  from different threads have no global call order, only the order in which
+  their pushes happened to complete.
   The queue stays bounded: a blocked writer must not make the producer block
   or grow memory without limit.
 
   The transport double blocks inside SendLine until the test opens a gate, so
-  the writer thread can be held at a known point. Counting is exact:
-  accepted + rejected = attempted, and sent = accepted after the gate opens.
+  the writer thread can be held at a known point. A gate that is not opened
+  in time is a FAILED synchronisation, never a release: the line is not
+  recorded as written, the timeout is counted, and (unless the test expects
+  it) a Check fails on the writer thread, which the framework attributes to
+  the running test. A line that Close releases from the gate is not written
+  either: Close models a transport that can no longer write.
+  Counting is exact: accepted + rejected = attempted, and written = accepted
+  once the gate is open and the writer has drained the queue.
 
-  WQ-01..WQ-06 are in the default suite. }
+  WQ-01..WQ-08 are in the default suite. }
 
 interface
 
@@ -26,7 +37,8 @@ implementation
 uses
   System.SysUtils, System.Classes, System.JSON, System.SyncObjs,
   System.Generics.Collections, Winapi.Windows,
-  Acp.TestFramework, Acp.Errors, Acp.Logging, Acp.Transport, Acp.JsonRpc;
+  Acp.TestFramework, Acp.Errors, Acp.Logging, Acp.Transport, Acp.JsonRpc,
+  Acp.TestResources;
 
 const
   { Capacity of the writer queue in Acp.JsonRpc.pas. The test only relies on
@@ -42,9 +54,20 @@ type
     FSent: TList<string>;
     FGate: TEvent;
     FEntered: TEvent;
-    FClosed: Boolean;
+    FClosed: Integer;
+    FHoldMs: Cardinal;
+    FReportTimeouts: Boolean;
+    FTimedOut: Integer;
+    FInSend: Integer;
+    FClosedWhileInSend: Integer;
+    { Last in the section: every field after "class var" would be a class
+      field too. }
+    class var FLive: Integer;
   public
-    constructor Create(GateOpen: Boolean);
+    { HoldMs: how long SendLine waits for the gate. ReportTimeouts = False
+      only for the control test that leaves the gate shut on purpose. }
+    constructor Create(GateOpen: Boolean; HoldMs: Cardinal = 20000;
+      ReportTimeouts: Boolean = True);
     destructor Destroy; override;
     procedure Start;
     procedure SendLine(const ALine: UTF8String);
@@ -56,6 +79,12 @@ type
     function WaitEntered(TimeoutMs: Cardinal): Boolean;
     function SentCount: Integer;
     function SentLines: TArray<string>;
+    { SendLine calls that gave up because the gate stayed shut. }
+    function TimedOut: Integer;
+    { Close calls that found the writer inside SendLine (still blocked). }
+    function ClosedWhileInSend: Integer;
+    { Instances not yet destroyed (all tests of this unit together). }
+    class function Live: Integer;
   end;
 
   TBurst = record
@@ -65,13 +94,17 @@ type
     AcceptedIds: TArray<Integer>;
   end;
 
-constructor TGatedTransport.Create(GateOpen: Boolean);
+constructor TGatedTransport.Create(GateOpen: Boolean; HoldMs: Cardinal;
+  ReportTimeouts: Boolean);
 begin
   inherited Create;
   FLock := TCriticalSection.Create;
   FSent := TList<string>.Create;
   FGate := TEvent.Create(nil, True, GateOpen, '');
   FEntered := TEvent.Create(nil, True, False, '');
+  FHoldMs := HoldMs;
+  FReportTimeouts := ReportTimeouts;
+  TInterlocked.Increment(FLive);
 end;
 
 destructor TGatedTransport.Destroy;
@@ -80,7 +113,13 @@ begin
   FGate.Free;
   FSent.Free;
   FLock.Free;
+  TInterlocked.Decrement(FLive);
   inherited;
+end;
+
+class function TGatedTransport.Live: Integer;
+begin
+  Result := TInterlocked.CompareExchange(FLive, 0, 0);
 end;
 
 procedure TGatedTransport.Start;
@@ -89,14 +128,41 @@ end;
 
 procedure TGatedTransport.SendLine(const ALine: UTF8String);
 begin
-  FEntered.SetEvent;
-  FGate.WaitFor(WAIT_MS);
-  FLock.Enter;
+  TInterlocked.Increment(FInSend);
   try
-    FSent.Add(string(ALine));
+    FEntered.SetEvent;
+    if FGate.WaitFor(FHoldMs) <> wrSignaled then
+    begin
+      { The intended interleaving did not happen: never treat this as an
+        opened gate. The Check is recorded against the running test even
+        though the peer's writer loop catches the exception. }
+      TInterlocked.Increment(FTimedOut);
+      if FReportTimeouts then
+        Check(False, 'TGatedTransport: gate not opened within ' +
+          IntToStr(FHoldMs) + ' ms; the line was not written');
+      raise EAcpTransportError.Create('gate timeout: line not written');
+    end;
+    if TInterlocked.CompareExchange(FClosed, 0, 0) <> 0 then
+      raise EAcpTransportError.Create('transport closed: line not written');
+    FLock.Enter;
+    try
+      FSent.Add(string(ALine));
+    finally
+      FLock.Leave;
+    end;
   finally
-    FLock.Leave;
+    TInterlocked.Decrement(FInSend);
   end;
+end;
+
+function TGatedTransport.TimedOut: Integer;
+begin
+  Result := TInterlocked.CompareExchange(FTimedOut, 0, 0);
+end;
+
+function TGatedTransport.ClosedWhileInSend: Integer;
+begin
+  Result := TInterlocked.CompareExchange(FClosedWhileInSend, 0, 0);
 end;
 
 function TGatedTransport.ReadLine(out ALine: UTF8String; TimeoutMs: Cardinal): Boolean;
@@ -108,13 +174,15 @@ end;
 
 procedure TGatedTransport.Close;
 begin
-  FClosed := True;
+  if TInterlocked.CompareExchange(FInSend, 0, 0) > 0 then
+    TInterlocked.Increment(FClosedWhileInSend);
+  TInterlocked.Exchange(FClosed, 1);
   FGate.SetEvent;   // never leave a writer parked behind a closed transport
 end;
 
 function TGatedTransport.GetState: TAcpTransportState;
 begin
-  if FClosed then
+  if TInterlocked.CompareExchange(FClosed, 0, 0) <> 0 then
     Result := atsDisconnected
   else
     Result := atsConnected;
@@ -122,7 +190,7 @@ end;
 
 function TGatedTransport.IsConnected: Boolean;
 begin
-  Result := not FClosed;
+  Result := TInterlocked.CompareExchange(FClosed, 0, 0) = 0;
 end;
 
 procedure TGatedTransport.OpenGate;
@@ -244,7 +312,7 @@ var
 begin
   Lines := T.SentLines;
   CheckEquals(B.Accepted, Length(Lines),
-    'every accepted line reaches the transport, nothing more (accepted ' +
+    'gate open, queue drained: every accepted line was written, nothing more (accepted ' +
     IntToStr(B.Accepted) + ', rejected ' + IntToStr(B.Rejected) + ', sent ' +
     IntToStr(Length(Lines)) + ')');
   for I := 0 to High(Lines) do
@@ -289,6 +357,7 @@ begin
     Check(WaitSent(T, B.Accepted), 'accepted lines drain after the gate opens');
     Sleep(100);
     CheckSentEqualsAccepted(T, B);
+    CheckEquals(0, T.TimedOut, 'the gate was opened in time');
   finally
     T.OpenGate;
     Peer.Free;
@@ -370,6 +439,7 @@ begin
     finally
       Seen.Free;
     end;
+    CheckEquals(0, T.TimedOut, 'the gate was opened in time');
   finally
     T.OpenGate;
     Peer.Free;
@@ -397,6 +467,7 @@ begin
     CheckEquals(0, B.Rejected, 'nothing is rejected on a healthy path');
     Check(WaitSent(T, TOTAL), 'all lines are sent');
     CheckSentEqualsAccepted(T, B);
+    CheckEquals(0, T.TimedOut, 'an open gate never times out');
   finally
     Peer.Free;
   end;
@@ -426,14 +497,17 @@ begin
     CheckEquals('EAcpDisconnectedError', Raised, 'a send on a stopped peer raises');
     Sleep(50);
     CheckEquals(Before, T.SentCount, 'nothing is written after Stop');
+    CheckEquals(0, T.TimedOut, 'an open gate never times out');
   finally
     Peer.Free;
   end;
 end;
 
-// Stop while the queue is full and the writer is parked: later sends raise
-// and the producer is never blocked.
-procedure Test_Wq05_StopWithFullQueue;
+// The queue is full, then the gate is OPENED and Stop is called: later sends
+// raise and do not block. Because the gate is opened first, this does NOT
+// show what Stop does while the writer is still blocked or while a producer
+// is between sends; WQ-07 covers that with explicit synchronisation points.
+procedure Test_Wq05_StopAfterGateOpenedOnFullQueue;
 var
   T: TGatedTransport;
   Iface: IAcpTransport;
@@ -464,6 +538,7 @@ begin
     end;
     CheckEquals('EAcpDisconnectedError', Raised, 'a send after Stop on a full queue raises');
     Check(GetTickCount64 - Tick < 2000, 'the failing send returns promptly');
+    CheckEquals(0, T.TimedOut, 'the gate was opened in time');
   finally
     T.OpenGate;
     Peer.Free;
@@ -511,10 +586,255 @@ begin
     Sleep(100);
     SentBefore := T.SentCount;
     CheckEquals(B.Accepted, SentBefore, 'the rejected request was never written');
+    CheckEquals(0, T.TimedOut, 'the gate was opened in time');
   finally
     T.OpenGate;
     Peer.Free;
   end;
+end;
+
+type
+  { A producer that sends Before lines, stops at a known point (between two
+    sends, not inside PushItem) until released, then sends one more line. }
+  TStagedProducer = class(TThread)
+  private
+    FPeer: TAcpJsonRpcPeer;
+    FBefore: Integer;
+    FReached: TEvent;
+    FProceed: TEvent;
+  protected
+    procedure Execute; override;
+  public
+    Burst: TBurst;
+    ProceedTimedOut: Boolean;
+    LastOutcome: string;     // exception class of the send after the stop point, '' = accepted
+    LastDurationMs: UInt64;
+    constructor Create(Peer: TAcpJsonRpcPeer; Before: Integer);
+    destructor Destroy; override;
+    function WaitReached(TimeoutMs: Cardinal): Boolean;
+    procedure Proceed;
+  end;
+
+  { Calls Peer.Stop on its own thread and records how long it took. }
+  TStopper = class(TThread)
+  private
+    FPeer: TAcpJsonRpcPeer;
+  protected
+    procedure Execute; override;
+  public
+    DurationMs: UInt64;
+    Outcome: string;
+    constructor Create(Peer: TAcpJsonRpcPeer);
+  end;
+
+constructor TStagedProducer.Create(Peer: TAcpJsonRpcPeer; Before: Integer);
+begin
+  FPeer := Peer;
+  FBefore := Before;
+  FReached := TEvent.Create(nil, True, False, '');
+  FProceed := TEvent.Create(nil, True, False, '');
+  FillChar(Burst, SizeOf(Burst), 0);
+  inherited Create(False);
+end;
+
+destructor TStagedProducer.Destroy;
+begin
+  inherited;   // joins the thread first (TThread.Destroy waits)
+  FProceed.Free;
+  FReached.Free;
+end;
+
+procedure TStagedProducer.Execute;
+var
+  K: Integer;
+  Tick: UInt64;
+  Params: TJSONObject;
+begin
+  for K := 0 to FBefore - 1 do
+    SendOne(FPeer, 500000 + K, Burst);
+  FReached.SetEvent;
+  if FProceed.WaitFor(WAIT_MS) <> wrSignaled then
+  begin
+    ProceedTimedOut := True;
+    Exit;
+  end;
+  Params := TJSONObject.Create;
+  Params.AddPair('n', TJSONNumber.Create(599999));
+  Tick := GetTickCount64;
+  try
+    FPeer.SendNotification('wq/test', Params);
+    LastOutcome := '';
+  except
+    on E: Exception do
+      LastOutcome := E.ClassName;
+  end;
+  LastDurationMs := GetTickCount64 - Tick;
+end;
+
+function TStagedProducer.WaitReached(TimeoutMs: Cardinal): Boolean;
+begin
+  Result := FReached.WaitFor(TimeoutMs) = wrSignaled;
+end;
+
+procedure TStagedProducer.Proceed;
+begin
+  FProceed.SetEvent;
+end;
+
+constructor TStopper.Create(Peer: TAcpJsonRpcPeer);
+begin
+  FPeer := Peer;
+  inherited Create(False);
+end;
+
+procedure TStopper.Execute;
+var
+  Tick: UInt64;
+begin
+  Tick := GetTickCount64;
+  try
+    FPeer.Stop;
+  except
+    on E: Exception do
+      Outcome := E.ClassName;
+  end;
+  DurationMs := GetTickCount64 - Tick;
+end;
+
+// Stop while the writer is still blocked inside SendLine and a producer
+// waits between two sends. Proven synchronisation points: the writer entered
+// SendLine (FEntered) and had not left it when Stop closed the transport
+// (ClosedWhileInSend); the producer signalled that it stands between sends.
+// Contract checked: Stop returns within a bound because closing the
+// transport releases the writer; the line released by Close is not written;
+// accepted but unwritten lines are discarded (current behaviour, counted
+// here, not approved as final); a send after Stop raises at once.
+procedure Test_Wq07_StopWhileWriterBlocked;
+const
+  STOP_BOUND_MS = 5000;
+var
+  T: TGatedTransport;
+  Iface: IAcpTransport;
+  Peer: TAcpJsonRpcPeer;
+  B: TBurst;
+  I, ThreadsBefore, ThreadsAfter, LiveBefore: Integer;
+  Producer: TStagedProducer;
+  Stopper: TStopper;
+  WriterBlocked, ProducerAtPoint, StopReturned: Boolean;
+  SentAtStop, Accepted: Integer;
+begin
+  LiveBefore := TGatedTransport.Live;
+  ThreadsBefore := ProcessThreadCount;
+  Producer := nil;
+  Stopper := nil;
+  StopReturned := False;
+  T := TGatedTransport.Create(False);
+  Peer := NewPeer(T, Iface);
+  try
+    FillChar(B, SizeOf(B), 0);
+    SendOne(Peer, 0, B);
+    WriterBlocked := T.WaitEntered(WAIT_MS);
+    I := 1;
+    while (B.Rejected = 0) and (I <= QUEUE_CAPACITY + 200) do
+    begin
+      SendOne(Peer, I, B);
+      Inc(I);
+    end;
+    Producer := TStagedProducer.Create(Peer, 3);
+    ProducerAtPoint := Producer.WaitReached(WAIT_MS);
+    SentAtStop := T.SentCount;
+    Stopper := TStopper.Create(Peer);
+    StopReturned := WaitUntil(
+      function: Boolean
+      begin
+        Result := Stopper.Finished;
+      end, STOP_BOUND_MS);
+    { The producer leaves its stop point only after Stop has returned. }
+    Producer.Proceed;
+    Producer.WaitFor;
+    Stopper.WaitFor;
+    Accepted := B.Accepted + Producer.Burst.Accepted;
+    Check(WriterBlocked, 'writer reached SendLine and is blocked');
+    Check(B.Rejected > 0, 'the queue was full before Stop');
+    Check(ProducerAtPoint, 'the producer reached its stop point between two sends');
+    Check(StopReturned, 'Stop returned within ' + IntToStr(STOP_BOUND_MS) + ' ms');
+    CheckEquals('', Stopper.Outcome, 'Stop itself does not raise');
+    CheckEquals(1, T.ClosedWhileInSend,
+      'Stop closed the transport while the writer was still inside SendLine');
+    CheckEquals(0, SentAtStop, 'nothing was written while the gate was shut');
+    CheckEquals(0, T.SentCount,
+      'the line released by Close is not written, nor any queued line (accepted ' +
+      IntToStr(Accepted) + ', all discarded by Stop)');
+    Check(not Producer.ProceedTimedOut, 'the producer was released');
+    CheckEquals('EAcpDisconnectedError', Producer.LastOutcome,
+      'a send after Stop raises EAcpDisconnectedError');
+    Check(Producer.LastDurationMs < 2000, 'the send after Stop returns promptly (' +
+      IntToStr(Producer.LastDurationMs) + ' ms)');
+    CheckEquals(0, T.TimedOut, 'the gate never timed out (Close released it)');
+  finally
+    { Stop, wake, join, then free what the threads used. }
+    if Assigned(Producer) then
+      Producer.Proceed;
+    T.OpenGate;
+    if Assigned(Stopper) then
+    begin
+      Stopper.WaitFor;
+      Stopper.Free;
+    end;
+    Producer.Free;    // destructor joins first
+    Peer.Free;
+    Iface := nil;
+  end;
+  ThreadsAfter := ProcessThreadCount;
+  CheckEquals(LiveBefore, TGatedTransport.Live, 'the transport double was released');
+  if (ThreadsBefore >= 0) and (ThreadsAfter >= 0) then
+    Check(ThreadsAfter <= ThreadsBefore, 'no thread left behind (before ' +
+      IntToStr(ThreadsBefore) + ', after ' + IntToStr(ThreadsAfter) + ')')
+  else
+    Check(True, 'thread count not measurable on this system');
+end;
+
+// Control: a gate that is never opened must be reported as a timeout, and
+// the line it held must not count as written. Here the timeout is expected,
+// so the transport is told not to raise a Check on the writer thread.
+procedure Test_Wq08_UnopenedGateIsAFailureNotARelease;
+var
+  T: TGatedTransport;
+  Iface: IAcpTransport;
+  Peer: TAcpJsonRpcPeer;
+  B: TBurst;
+  LiveBefore, ThreadsBefore, ThreadsAfter: Integer;
+  Seen: Boolean;
+begin
+  LiveBefore := TGatedTransport.Live;
+  ThreadsBefore := ProcessThreadCount;
+  T := TGatedTransport.Create(False, 150, False);
+  Peer := NewPeer(T, Iface);
+  try
+    FillChar(B, SizeOf(B), 0);
+    SendOne(Peer, 1, B);
+    Check(T.WaitEntered(WAIT_MS), 'writer reached the gate');
+    Seen := WaitUntil(
+      function: Boolean
+      begin
+        Result := T.TimedOut >= 1;
+      end, 5000);
+    Check(Seen, 'the unopened gate is reported as a timeout');
+    CheckEquals(1, B.Accepted, 'the line was accepted into the queue');
+    CheckEquals(0, T.SentCount, 'a timed-out gate does not count as a written line');
+    CheckEquals(1, T.TimedOut, 'exactly one timeout');
+  finally
+    T.OpenGate;
+    Peer.Free;
+    Iface := nil;
+  end;
+  ThreadsAfter := ProcessThreadCount;
+  CheckEquals(LiveBefore, TGatedTransport.Live, 'the transport double was released');
+  if (ThreadsBefore >= 0) and (ThreadsAfter >= 0) then
+    Check(ThreadsAfter <= ThreadsBefore, 'no thread left behind (before ' +
+      IntToStr(ThreadsBefore) + ', after ' + IntToStr(ThreadsAfter) + ')')
+  else
+    Check(True, 'thread count not measurable on this system');
 end;
 
 initialization
@@ -526,8 +846,12 @@ initialization
     SUITE_DEFAULT, Test_Wq03_NormalOrderedDelivery);
   RegisterTest('WQ-04', 'send after Stop raises EAcpDisconnectedError and writes nothing',
     SUITE_DEFAULT, Test_Wq04_SendAfterStopRaises);
-  RegisterTest('WQ-05', 'Stop with a full queue: later sends raise promptly',
-    SUITE_DEFAULT, Test_Wq05_StopWithFullQueue);
+  RegisterTest('WQ-05', 'full queue, gate opened, then Stop: later sends raise promptly',
+    SUITE_DEFAULT, Test_Wq05_StopAfterGateOpenedOnFullQueue);
   RegisterTest('WQ-06', 'request on a full queue fails fast with EAcpTransportError',
     SUITE_DEFAULT, Test_Wq06_RequestOnFullQueueFailsFast);
+  RegisterTest('WQ-07', 'Stop while the writer is blocked and a producer waits between sends',
+    SUITE_DEFAULT, Test_Wq07_StopWhileWriterBlocked);
+  RegisterTest('WQ-08', 'control: an unopened gate is a reported timeout, not a release',
+    SUITE_DEFAULT, Test_Wq08_UnopenedGateIsAFailureNotARelease);
 end.
