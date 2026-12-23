@@ -28,7 +28,16 @@ unit Acp.Tests.WriterQueue;
   Counting is exact: accepted + rejected = attempted, and written = accepted
   once the gate is open and the writer has drained the queue.
 
-  WQ-01..WQ-08 are in the default suite. }
+  WQ-09/WQ-10 hold one send on its calling thread after the peer's stopping
+  check and before its push (public OnRawMessage hook), let Stop finish, and
+  then release it: the push meets a shut-down queue. On the RTL in use
+  (Delphi 12, third Windows acceptance) TThreadedQueue.PushItem then returns
+  wrSignaled WITHOUT queueing the item, so a send must not trust that result
+  alone; it must raise EAcpDisconnectedError, write nothing and, for a
+  request, fail at once instead of waiting for a request that was never
+  sent.
+
+  WQ-01..WQ-10 are in the default suite. }
 
 interface
 
@@ -37,7 +46,7 @@ implementation
 uses
   System.SysUtils, System.Classes, System.JSON, System.SyncObjs,
   System.Generics.Collections, Winapi.Windows,
-  Acp.TestFramework, Acp.Errors, Acp.Logging, Acp.Transport, Acp.JsonRpc,
+  Acp.TestFramework, Acp.Types, Acp.Errors, Acp.Logging, Acp.Transport, Acp.JsonRpc,
   Acp.TestResources;
 
 const
@@ -837,6 +846,215 @@ begin
     Check(True, 'thread count not measurable on this system');
 end;
 
+{ ---- a send held between the stopping check and the push ---- }
+
+{ "method" member of one JSON line ('' when none). TJSONObject.ToJSON writes
+  "/" as "\/", so method names are never matched as raw text. }
+function LineMethod(const Line: string): string;
+var
+  V: TJSONValue;
+  M: TJSONValue;
+begin
+  Result := '';
+  V := TJSONObject.ParseJSONValue(Line);
+  try
+    if (V is TJSONObject) and TJSONObject(V).TryGetValue('method', M) and (M is TJSONString) then
+      Result := TJSONString(M).Value;
+  finally
+    V.Free;
+  end;
+end;
+
+type
+  { Holds, on its calling thread, the first outgoing line whose method is
+    Method. The peer runs OnRawMessage after its FStopping check and before
+    PushItem, which is exactly the window under test. }
+  TSendHold = class
+  private
+    FMethod: string;
+    FArmed: Integer;
+    FEntered: TEvent;
+    FOpen: TEvent;
+    FTimedOut: Integer;
+  public
+    constructor Create(const Method: string);
+    destructor Destroy; override;
+    function Hook: TAcpRawMessageEvent;
+    function WaitEntered(TimeoutMs: Cardinal): Boolean;
+    procedure Open;
+    function TimedOut: Integer;
+  end;
+
+  { Runs one send on its own thread and records how it ended. }
+  TSendCall = class(TThread)
+  private
+    FBody: TProc;
+  protected
+    procedure Execute; override;
+  public
+    Outcome: string;
+    OutcomeMessage: string;
+    DurationMs: UInt64;
+    constructor Create(const Body: TProc);
+  end;
+
+constructor TSendHold.Create(const Method: string);
+begin
+  inherited Create;
+  FMethod := Method;
+  FArmed := 1;
+  FEntered := TEvent.Create(nil, True, False, '');
+  FOpen := TEvent.Create(nil, True, False, '');
+end;
+
+destructor TSendHold.Destroy;
+begin
+  FOpen.Free;
+  FEntered.Free;
+  inherited;
+end;
+
+function TSendHold.Hook: TAcpRawMessageEvent;
+begin
+  Result :=
+    procedure(Direction: TAcpMessageDirection; const Timestamp: TDateTime;
+      const RawJson: string)
+    begin
+      if (Direction = mdClientToAgent) and (LineMethod(RawJson) = FMethod) and
+         (TInterlocked.CompareExchange(FArmed, 0, 1) = 1) then
+      begin
+        FEntered.SetEvent;
+        if FOpen.WaitFor(WAIT_MS) <> wrSignaled then
+          TInterlocked.Increment(FTimedOut);
+      end;
+    end;
+end;
+
+function TSendHold.WaitEntered(TimeoutMs: Cardinal): Boolean;
+begin
+  Result := FEntered.WaitFor(TimeoutMs) = wrSignaled;
+end;
+
+procedure TSendHold.Open;
+begin
+  FOpen.SetEvent;
+end;
+
+function TSendHold.TimedOut: Integer;
+begin
+  Result := TInterlocked.CompareExchange(FTimedOut, 0, 0);
+end;
+
+constructor TSendCall.Create(const Body: TProc);
+begin
+  FBody := Body;
+  inherited Create(False);
+end;
+
+procedure TSendCall.Execute;
+var
+  Tick: UInt64;
+begin
+  Tick := GetTickCount64;
+  try
+    FBody();
+    Outcome := '';
+  except
+    on E: Exception do
+    begin
+      Outcome := E.ClassName;
+      OutcomeMessage := E.Message;
+    end;
+  end;
+  DurationMs := GetTickCount64 - Tick;
+end;
+
+{ One send held after the stopping check, Stop run to its end on another
+  thread, then the send released into the shut-down queue. }
+procedure RunSendAgainstShutDown(AsRequest: Boolean);
+var
+  T: TGatedTransport;
+  Iface: IAcpTransport;
+  Peer: TAcpJsonRpcPeer;
+  Hold: TSendHold;
+  HookProc: TAcpRawMessageEvent;
+  Call: TSendCall;
+  Stopper: TStopper;
+  Entered, StopReturned, CallReturned: Boolean;
+begin
+  T := TGatedTransport.Create(True);
+  Iface := T;
+  Hold := TSendHold.Create('wq/held');
+  HookProc := Hold.Hook();
+  Peer := TAcpJsonRpcPeer.Create(Iface, nil);
+  Call := nil;
+  Stopper := nil;
+  try
+    Peer.OnRawMessage := HookProc;
+    Peer.Start;
+    if AsRequest then
+      Call := TSendCall.Create(
+        procedure
+        begin
+          Peer.SendRequest('wq/held', TJSONObject.Create, 15000).Free;
+        end)
+    else
+      Call := TSendCall.Create(
+        procedure
+        begin
+          Peer.SendNotification('wq/held', TJSONObject.Create);
+        end);
+    Entered := Hold.WaitEntered(5000);
+    Stopper := TStopper.Create(Peer);
+    StopReturned := WaitUntil(
+      function: Boolean
+      begin
+        Result := Stopper.Finished;
+      end, 15000);
+    Hold.Open;
+    CallReturned := WaitUntil(
+      function: Boolean
+      begin
+        Result := Call.Finished;
+      end, 10000);
+    Check(Entered, 'the send is held after the stopping check, before its push');
+    Check(StopReturned, 'Stop returned while the send was held');
+    CheckEquals('', Stopper.Outcome, 'Stop does not raise');
+    Check(CallReturned, 'the released send returned');
+    CheckEquals('EAcpDisconnectedError', Call.Outcome,
+      'a send that meets the shut-down queue is refused, never reported as sent (' +
+      Call.OutcomeMessage + ')');
+    Check(Call.DurationMs < WAIT_MS, 'the refused send did not wait for an answer');
+    CheckEquals(0, T.SentCount, 'nothing was written');
+    CheckEquals(0, Hold.TimedOut, 'the hold was opened in time');
+  finally
+    Hold.Open;
+    if Assigned(Call) then
+    begin
+      Call.WaitFor;
+      Call.Free;
+    end;
+    if Assigned(Stopper) then
+    begin
+      Stopper.WaitFor;
+      Stopper.Free;
+    end;
+    Peer.Free;
+    Iface := nil;
+    Hold.Free;
+  end;
+end;
+
+procedure Test_Wq09_NotificationIntoShutDownQueueRaises;
+begin
+  RunSendAgainstShutDown(False);
+end;
+
+procedure Test_Wq10_RequestIntoShutDownQueueRaises;
+begin
+  RunSendAgainstShutDown(True);
+end;
+
 initialization
   RegisterTest('WQ-01', 'full writer queue rejects loudly, accepted = sent, queue bounded',
     SUITE_DEFAULT, Test_Wq01_FullQueueNeverDropsSilently);
@@ -854,4 +1072,8 @@ initialization
     SUITE_DEFAULT, Test_Wq07_StopWhileWriterBlocked);
   RegisterTest('WQ-08', 'control: an unopened gate is a reported timeout, not a release',
     SUITE_DEFAULT, Test_Wq08_UnopenedGateIsAFailureNotARelease);
+  RegisterTest('WQ-09', 'a notification released into a shut-down queue raises and writes nothing',
+    SUITE_DEFAULT, Test_Wq09_NotificationIntoShutDownQueueRaises);
+  RegisterTest('WQ-10', 'a request released into a shut-down queue raises at once',
+    SUITE_DEFAULT, Test_Wq10_RequestIntoShutDownQueueRaises);
 end.
