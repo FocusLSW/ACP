@@ -39,6 +39,7 @@ type
     FHandle: THandle;
     FOnLine: TStdErrLineEvent;
     FLogger: IAcpLogger;
+    FClosePipeOnDestroy: Boolean;   // set when Stop gives this thread up
     procedure DeliverLine(const Callback: TStdErrLineEvent; const Line: string);
   protected
     procedure Execute; override;
@@ -122,6 +123,8 @@ end;
 destructor TAcpStdErrReaderThread.Destroy;
 begin
   inherited;
+  if FClosePipeOnDestroy and (FHandle <> 0) then
+    CloseHandle(FHandle);
 end;
 
 procedure TAcpStdErrReaderThread.DeliverLine(const Callback: TStdErrLineEvent;
@@ -569,27 +572,43 @@ begin
     end;
   end;
 
-  { Stop stderr reader. Close the stderr read handle to unblock ReadFile,
-    then join the thread with a bounded wait. If the thread doesn't exit
-    (shouldn't happen), orphan it rather than blocking Stop indefinitely. }
+  { Stop stderr reader. The pipe does not have to break when the child ends:
+    a process it started may still hold the write end. The pipe is synchronous,
+    so CloseHandle blocks while the reader's ReadFile is pending; cancel the
+    read until the thread has ended, and only then close. If it does not end
+    (an OnLine handler that does not return), give it up rather than blocking
+    Stop: it closes the handle itself when it is destroyed. }
   if Assigned(FStdErrThread) then
   begin
     FStdErrThread.Terminate;
-    { Close stderr read handle to unblock ReadFile }
-    if FStderrRead <> 0 then
+    var Exited := False;
+    { Stop called from OnLine runs on that thread: no read is pending, and
+      waiting for it would be waiting for ourselves. }
+    if TThread.CurrentThread.ThreadID <> FStdErrThread.ThreadID then
     begin
-      CloseHandle(FStderrRead);
-      FStderrRead := 0;
+      var Deadline := GetTickCount64 + 5000;
+      repeat
+        if FStderrRead <> 0 then
+          CancelIoEx(FStderrRead, nil);
+        Exited := WaitForSingleObject(FStdErrThread.Handle, 10) = WAIT_OBJECT_0;
+      until Exited or (GetTickCount64 >= Deadline);
     end;
-    if WaitForSingleObject(FStdErrThread.Handle, 5000) = WAIT_OBJECT_0 then
+    if Exited then
       FreeAndNil(FStdErrThread)
     else
     begin
       if Assigned(FLogger) then
         FLogger.Log(llWarn, 'StdErr reader did not exit, orphaning');
+      FStdErrThread.FClosePipeOnDestroy := True;
+      FStderrRead := 0;               // now owned by the thread
       FStdErrThread.FreeOnTerminate := True;
       FStdErrThread := nil;
     end;
+  end;
+  if FStderrRead <> 0 then
+  begin
+    CloseHandle(FStderrRead);
+    FStderrRead := 0;
   end;
 
   { Close transport - this closes stdin/stdout handles }

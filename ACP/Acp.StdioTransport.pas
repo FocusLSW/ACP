@@ -46,6 +46,8 @@ implementation
 const
   DEFAULT_BUFFER_SIZE = 64 * 1024;
   DEFAULT_MAX_MESSAGE = 10 * 1024 * 1024; { 10MB }
+  { How long Close keeps cancelling a write that has not returned. }
+  WRITE_CANCEL_TIMEOUT_MS = 5000;
 
 { TAcpStdioTransport }
 
@@ -356,6 +358,8 @@ procedure TAcpStdioTransport.Close;
 var
   LocalStdin: THandle;
   LocalStdout: THandle;
+  Deadline: UInt64;
+  Idle: Boolean;
 begin
   { Set state first so reader/writer threads can detect it }
   SetState(atsError);
@@ -365,11 +369,39 @@ begin
   LocalStdin := THandle(InterlockedExchangePointer(Pointer(FStdinWrite), nil));
   LocalStdout := THandle(InterlockedExchangePointer(Pointer(FStdoutRead), nil));
 
-  { Close handles outside locks - this unblocks ReadFile/WriteFile in other threads }
   if FOwnsHandles then
   begin
     if LocalStdin <> 0 then
-      CloseHandle(LocalStdin);
+    begin
+      { The pipe is synchronous: while a WriteFile is blocked because the child
+        does not read, CloseHandle blocks too. So cancel the write until the
+        writer has left SendLine, and only then close. No new write can start:
+        the state is already atsError. }
+      Deadline := GetTickCount64 + WRITE_CANCEL_TIMEOUT_MS;
+      Idle := FWriteLock.TryEnter;
+      while (not Idle) and (GetTickCount64 < Deadline) do
+      begin
+        CancelIoEx(LocalStdin, nil);
+        Sleep(1);
+        Idle := FWriteLock.TryEnter;
+      end;
+      if Idle then
+      try
+        CloseHandle(LocalStdin);
+      finally
+        FWriteLock.Leave;
+      end
+      else
+      begin
+        { Better a handle left open than a Close that never returns; the
+          destructor tries again. }
+        InterlockedExchangePointer(Pointer(FStdinWrite), Pointer(LocalStdin));
+        if Assigned(FLogger) then
+          FLogger.Log(llError, 'Transport close: the pending write could not be ' +
+            'cancelled, stdin left open');
+      end;
+    end;
+    { The reader only reads what PeekNamedPipe reported, so it does not block. }
     if LocalStdout <> 0 then
       CloseHandle(LocalStdout);
   end;

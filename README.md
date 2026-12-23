@@ -184,6 +184,12 @@ AcpDashboardGUI.exe         # Multi-tab VCL GUI (Session Monitor + Task Queue + 
   `Start` or `Free` of any agent). While four agents are in that state,
   `Start` raises `EAcpError`. Objects your callbacks point at are not
   protected.
+- **A child that stops reading stdin**: `Close` of the stdio transport
+  cancels the blocked write before it closes the handle, so `Stop` goes on to
+  end the child process.
+- **A process the agent started that keeps stderr open**: `Stop` cancels the
+  stderr read before closing that pipe, so it returns although the pipe is not
+  broken.
 - **OneDrive sync path**: if this repo lives under a OneDrive folder, the
   compiler may occasionally emit `Fatal: F2039 Could not create output file`.
   This is OneDrive momentarily locking the output `.exe`, not a leftover
