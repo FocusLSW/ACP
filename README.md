@@ -190,6 +190,10 @@ AcpDashboardGUI.exe         # Multi-tab VCL GUI (Session Monitor + Task Queue + 
 - **A process the agent started that keeps stderr open**: `Stop` cancels the
   stderr read before closing that pipe, so it returns although the pipe is not
   broken.
+- **Several agents in one process**: each child inherits only its own three
+  pipe ends, so agents that start at the same time do not keep each other's
+  pipes open. Code of your own that calls `CreateProcess` with handle
+  inheritance on can still pick up those ends while an agent is starting.
 - **OneDrive sync path**: if this repo lives under a OneDrive folder, the
   compiler may occasionally emit `Fatal: F2039 Could not create output file`.
   This is OneDrive momentarily locking the output `.exe`, not a leftover

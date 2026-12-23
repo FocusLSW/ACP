@@ -40,6 +40,12 @@ type
     FOnLine: TStdErrLineEvent;
     FLogger: IAcpLogger;
     FClosePipeOnDestroy: Boolean;   // set when Stop gives this thread up
+    FParties: Integer;              // who is done with the object: see GiveUp
+    procedure ReadLines;
+    { For Stop instead of freeing: the object is freed here if the thread has
+      already left Execute, and by the thread itself otherwise. It closes the
+      pipe handle then. The caller must not touch the object afterwards. }
+    procedure GiveUp;
     procedure DeliverLine(const Callback: TStdErrLineEvent; const Line: string);
   protected
     procedure Execute; override;
@@ -98,6 +104,68 @@ function AcpFindExecutableInPath(const Exe, PathList: string): string;
 
 implementation
 
+{ Restricts what CreateProcess hands down (Vista and later). Declared here:
+  Winapi.Windows lacks the extended startup record and the attribute, and
+  declares the last parameter of the update call as a var. }
+const
+  ATTRIBUTE_HANDLE_LIST = $00020002;   { PROC_THREAD_ATTRIBUTE_HANDLE_LIST }
+
+type
+  TStartupInfoExtW = record
+    StartupInfo: TStartupInfoW;
+    lpAttributeList: Pointer;
+  end;
+
+function InitAttributeList(lpAttributeList: Pointer;
+  dwAttributeCount, dwFlags: DWORD; var lpSize: NativeUInt): BOOL; stdcall;
+  external kernel32 name 'InitializeProcThreadAttributeList';
+function UpdateAttribute(lpAttributeList: Pointer; dwFlags: DWORD;
+  Attribute: NativeUInt; lpValue: Pointer; cbSize: NativeUInt;
+  lpPreviousValue, lpReturnSize: Pointer): BOOL; stdcall;
+  external kernel32 name 'UpdateProcThreadAttribute';
+procedure DeleteAttributeList(lpAttributeList: Pointer); stdcall;
+  external kernel32 name 'DeleteProcThreadAttributeList';
+
+{ CreateProcessW in which the child inherits exactly Handles, not every handle
+  that happens to be inheritable right now: the child ends of another agent
+  that is starting on another thread would be among those, and would keep that
+  agent's pipes open after its own child is gone. SI.cb is set here. On
+  False, GetLastError tells why. }
+function CreateProcessInheriting(const Handles: array of THandle;
+  CommandLine: PWideChar; Flags: DWORD; Environment: Pointer;
+  CurrentDir: PWideChar; const SI: TStartupInfoW;
+  var PI: TProcessInformation): Boolean;
+var
+  Ex: TStartupInfoExtW;
+  Size: NativeUInt;
+  Buffer: TBytes;
+  Error: DWORD;
+begin
+  Result := False;
+  Ex.StartupInfo := SI;
+  Ex.StartupInfo.cb := SizeOf(Ex);
+  Size := 0;
+  InitAttributeList(nil, 1, 0, Size);     // only reports the size
+  if Size = 0 then
+    Exit;
+  SetLength(Buffer, Size);
+  Ex.lpAttributeList := @Buffer[0];
+  if not InitAttributeList(Ex.lpAttributeList, 1, 0, Size) then
+    Exit;
+  try
+    if not UpdateAttribute(Ex.lpAttributeList, 0, ATTRIBUTE_HANDLE_LIST,
+      @Handles[0], Length(Handles) * SizeOf(THandle), nil, nil) then
+      Exit;
+    Result := CreateProcessW(nil, CommandLine, nil, nil, True,
+      Flags or EXTENDED_STARTUPINFO_PRESENT, Environment, CurrentDir,
+      Ex.StartupInfo, PI);
+    Error := GetLastError;
+  finally
+    DeleteAttributeList(Ex.lpAttributeList);
+  end;
+  SetLastError(Error);
+end;
+
 { TAcpProcessConfig }
 
 class function TAcpProcessConfig.Default: TAcpProcessConfig;
@@ -142,6 +210,25 @@ begin
 end;
 
 procedure TAcpStdErrReaderThread.Execute;
+begin
+  try
+    ReadLines;
+  finally
+    { Of this and GiveUp, whoever comes second frees the object. Setting
+      FreeOnTerminate here is safe: it is read after Execute has returned. }
+    if TInterlocked.Increment(FParties) = 2 then
+      FreeOnTerminate := True;
+  end;
+end;
+
+procedure TAcpStdErrReaderThread.GiveUp;
+begin
+  FClosePipeOnDestroy := True;      // before the count: the thread may free us
+  if TInterlocked.Increment(FParties) = 2 then
+    Free;                           // waits for the rest of the thread to end
+end;
+
+procedure TAcpStdErrReaderThread.ReadLines;
 var
   Buf: array[0..4095] of Byte;
   BytesRead: DWORD;
@@ -489,12 +576,12 @@ begin
     EnvBlock := '';
 
   if Length(FConfig.Environment) > 0 then
-    Success := CreateProcessW(nil, PWideChar(CmdLineW), nil, nil, True,
-      CREATE_NO_WINDOW or CREATE_UNICODE_ENVIRONMENT, @EnvBlock[1],
-      PWideChar(WorkDirW), SI, PI)
+    Success := CreateProcessInheriting([StdinRead, StdoutWrite, StderrWrite],
+      PWideChar(CmdLineW), CREATE_NO_WINDOW or CREATE_UNICODE_ENVIRONMENT,
+      @EnvBlock[1], PWideChar(WorkDirW), SI, PI)
   else
-    Success := CreateProcessW(nil, PWideChar(CmdLineW), nil, nil, True,
-      CREATE_NO_WINDOW, nil, PWideChar(WorkDirW), SI, PI);
+    Success := CreateProcessInheriting([StdinRead, StdoutWrite, StderrWrite],
+      PWideChar(CmdLineW), CREATE_NO_WINDOW, nil, PWideChar(WorkDirW), SI, PI);
 
   if not Success then
   begin
@@ -599,10 +686,10 @@ begin
     begin
       if Assigned(FLogger) then
         FLogger.Log(llWarn, 'StdErr reader did not exit, orphaning');
-      FStdErrThread.FClosePipeOnDestroy := True;
-      FStderrRead := 0;               // now owned by the thread
-      FStdErrThread.FreeOnTerminate := True;
+      var Orphan := FStdErrThread;
       FStdErrThread := nil;
+      FStderrRead := 0;               // now owned by the thread
+      Orphan.GiveUp;
     end;
   end;
   if FStderrRead <> 0 then

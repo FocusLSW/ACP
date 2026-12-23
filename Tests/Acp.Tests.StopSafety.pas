@@ -26,9 +26,9 @@ unit Acp.Tests.StopSafety;
                 is closed when the thread ends.
     STP-17      The writer cannot be got out: how long Stop takes, and that the
                 child is force-killed.
-    STP-18      (pending-fix) Start of a second agent between the pipe creation
+    STP-18      Start of a second agent between the pipe creation
                 and the CreateProcess of the first one.
-    STP-19      (pending-fix) The stderr reader ends between Stop's give-up and
+    STP-19      The stderr reader ends between Stop's give-up and
                 the hand-over of the thread.
 
   Only the public API is used, so the same tests run against a build without
@@ -1668,8 +1668,8 @@ initialization
   RegisterIsolatedTest('STP-17', 'Stop with a writer that cannot be got out: bound and kill',
     SUITE_DEFAULT, Test_Stp17_StopBoundWithHeldWriter);
   RegisterIsolatedTest('STP-18', 'an overlapping Start does not share pipes',
-    SUITE_PENDING_FIX, Test_Stp18_OverlappingStartKeepsPipesApart);
+    SUITE_DEFAULT, Test_Stp18_OverlappingStartKeepsPipesApart);
   RegisterIsolatedTest('STP-19', 'a stderr reader that ends while being given up is freed',
-    SUITE_PENDING_FIX, Test_Stp19_GiveUpRacesThreadEnd);
+    SUITE_DEFAULT, Test_Stp19_GiveUpRacesThreadEnd);
 
 end.
