@@ -2,7 +2,7 @@
  "schema": "acp-duet-task-status/1",
  "task": "lifecycle-stability (DUET_NEXT_TASK.md)",
  "task_status": "PARTIAL",
- "task_status_basis": "Two independent acceptances failed. 275aba2: AcpTestSuite did not compile (E2010). ee6718e/5ff349e: all 24 builds compiled; green passed 12/16 targeted tests per configuration; PSL-01/02/03/06 failed because the hold gate never fired (ToJSON writes \"/\" as \"\\/\"), so the in-flight race was not exercised; red PSL-05 reproduced EAccessViolation and green PSL-05 passed in all three configurations; FullDebug wrote no FastMM log; no leftover processes (owner reports). Test-only fix bde12b9 (green) / 728368a (red) parses the method member; not run yet. D1 and D2 remain open.",
+ "task_status_basis": "Three independent acceptances failed. 275aba2: compile error E2010. ee6718e/5ff349e: compiled; PSL-01/02/03/06 hook never fired (ToJSON escapes \"/\"). bde12b9/728368a: 24 builds, PSL-09 PASS in all six runs, red reproduced the defect; green failed: request methods got EAcpJsonRpcError (Peer stopped) and Cancel returned normally without being queued, because PushItem on a shut-down queue returns wrSignaled without queueing (owner reports). Product fix 7e1e143 (SendJson checks ShutDown) and tests WQ-09/WQ-10 (cda597d, also on red as f78bc60). Not run yet. D1 and D2 remain open.",
  "release_status": "NO-GO",
  "release_status_note": "Unchanged. Only independent acceptance and an owner decision can change it.",
  "input": {
@@ -14,8 +14,8 @@
  },
  "output": {
   "branch": "duet/lifecycle-stability",
-  "candidate_code_commit": "bde12b96c9d57edb09b9259cdaa52919d4f69319",
-  "red_commit": "728368aa4ba511b6b854cb4a46b74d1060393ad5",
+  "candidate_code_commit": "7e1e143ae7a6d26f5fe10446365ed5d0517031bf",
+  "red_commit": "f78bc6050c1185ad0b6dd7f3dac3da825689bdc8",
   "fix_commit": "a5c8303",
   "commits": [
    {
@@ -57,6 +57,16 @@
     "sha": "bde12b9",
     "kind": "test",
     "summary": "hold gate matches the parsed JSON method member; PSL-09 matcher control; same change on red as 728368a"
+   },
+   {
+    "sha": "cda597d",
+    "kind": "test",
+    "summary": "WQ-09/WQ-10: a send released into a shut-down queue must raise; PSL-11 declares one legitimate writer error; also on red"
+   },
+   {
+    "sha": "7e1e143",
+    "kind": "fix",
+    "summary": "SendJson raises EAcpDisconnectedError when the queue is shut down after PushItem returned wrSignaled"
    }
   ],
   "after_candidate": "documentation and evidence commits only",
@@ -70,6 +80,11 @@
     "sha": "ee6718e9173de0ad931e79e881b9b8562334e5a7",
     "red": "5ff349e19e00444de10e02509b506451b676b423",
     "result": "compiled (24 builds); green 12/16; PSL-01/02/03/06 hook never fired; PSL-05 red AV / green PASS; no FastMM log"
+   },
+   {
+    "sha": "bde12b96c9d57edb09b9259cdaa52919d4f69319",
+    "red": "728368aa4ba511b6b854cb4a46b74d1060393ad5",
+    "result": "24 builds; PSL-09 PASS; red valid; green FAIL: requests got Peer stopped, Cancel returned normally without being queued"
    }
   ]
  },
@@ -100,7 +115,7 @@
    "id": "linux-checks",
    "status": "PASS",
    "evidence": "evidence/linux/commands.json",
-   "input_commit": "bde12b96c9d57edb09b9259cdaa52919d4f69319",
+   "input_commit": "7e1e143ae7a6d26f5fe10446365ed5d0517031bf",
    "note": "13 commands, all exit code 0; none compiles or runs Delphi code"
   },
   {
@@ -144,6 +159,30 @@
    "evidence": "owner report"
   },
   {
+   "id": "compile-bde12b9-728368a-owner-run",
+   "status": "PASS",
+   "detail": "24 builds",
+   "evidence": "owner report"
+  },
+  {
+   "id": "PSL-09-bde12b9-728368a",
+   "status": "PASS",
+   "detail": "all six runs (3 configurations x red/green)",
+   "evidence": "owner report"
+  },
+  {
+   "id": "red-728368a-targeted",
+   "status": "FAIL (valid red)",
+   "detail": "original defect reproduced",
+   "evidence": "owner report"
+  },
+  {
+   "id": "green-bde12b9-targeted",
+   "status": "FAIL",
+   "detail": "PSL-01/03/06 EAcpJsonRpcError Peer stopped; PSL-02 Cancel returned normally without being queued (product defect, fixed in 7e1e143)",
+   "evidence": "owner report"
+  },
+  {
    "id": "compile-win64-debug",
    "status": "NOT_RUN"
   },
@@ -161,11 +200,11 @@
    "reason": "validation kit has no Release configuration (DECISIONS D7)"
   },
   {
-   "id": "red-728368a-PSL-01-02-03-05-06-x3",
+   "id": "red-f78bc60-PSL-01-02-03-05-06-WQ-09-10-x3",
    "status": "NOT_RUN"
   },
   {
-   "id": "green-bde12b9-PSL-01..09-WQ-01..08-x3",
+   "id": "green-7e1e143-PSL-01..09-WQ-01..10-x3",
    "status": "NOT_RUN"
   },
   {
@@ -225,5 +264,6 @@
   "no release",
   "no real backend",
   "no software installed"
- ]
+ ],
+ "read_level_predictions": "TEST_MATRIX.md section 3 (red f78bc60, green 7e1e143) and the RTL assumptions in section 5"
 }

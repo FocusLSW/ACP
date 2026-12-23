@@ -2,15 +2,15 @@
 
 状态值：PASS、FAIL、SKIP、NOT_RUN、BLOCKED。只有实际执行并保存了证据的格子才能写 PASS 或 FAIL。
 
-- 候选代码提交（绿）：`bde12b96c9d57edb09b9259cdaa52919d4f69319`（最后一个改动代码、测试或工具的提交；之后的提交只加文档和证据）。
-- 红版本：`duet/lifecycle-stability-red` 的 `728368aa4ba511b6b854cb4a46b74d1060393ad5`（`2decb27` + 与绿版相同的两次测试修补，不含产品修复）。产品修复：`a5c8303`。
+- 候选代码提交（绿）：`7e1e143ae7a6d26f5fe10446365ed5d0517031bf`（最后一个改动代码、测试或工具的提交；之后的提交只加文档和证据）。
+- 红版本：`duet/lifecycle-stability-red` 的 `f78bc6050c1185ad0b6dd7f3dac3da825689bdc8`（`2decb27` + 与绿版完全相同的全部测试修补，不含任何产品修复）。产品修复：`a5c8303`（Session）、`7e1e143`（JsonRpc 队列关闭）。产品修复：`a5c8303`。
 - 第一版候选 `275aba2`：所有者独立验收时 `AcpTestSuite` 在 Win64 Debug、Win64 FullDebug、Win32 Debug 下都编译失败（E2010，`Tests/Acp.Tests.PromptStop.pas` 两处）。三个辅助程序编译成功。下表的“编译”行记录这次结果。
-- 第二版 `ee6718e`（绿）/ `5ff349e`（红）：所有者第二次验收，结果见下表；PSL-01/02/03/06 的挂点因 `/` 被写成 `\/` 而没有命中。第三版 `bde12b9` / `728368a` 还没有运行。
+- 第二版 `ee6718e`（绿）/ `5ff349e`（红）：所有者第二次验收，结果见下表；PSL-01/02/03/06 的挂点因 `/` 被写成 `\/` 而没有命中。第三版 `bde12b9` / `728368a`：所有者第三次验收，结果见下表。第四版 `7e1e143` / `f78bc60` 还没有运行。
 - 基点：输入分支 HEAD `29fa7960c92b69bb3282280b8108c6dab4c3eea8`；集成基点 `29c24b8`。
 
 ## 1. 本环境实际执行的检查（Linux，无 Delphi，无 Windows）
 
-证据：`evidence/linux/commands.json`（每条命令的 argv、开始结束时间、耗时、退出码、是否超时、日志文件、输入提交 bde12b9、工作树干净）。
+证据：`evidence/linux/commands.json`（每条命令的 argv、开始结束时间、耗时、退出码、是否超时、日志文件、输入提交 7e1e143、工作树干净）。
 
 | 检查 | 结果 | 说明 |
 |---|---|---|
@@ -36,9 +36,13 @@
 | 定向红 5ff349e：PSL-01/02/03/06 | 无效（挂点未命中） | 无效 | 无效 | BLOCKED |
 | 定向绿 ee6718e：16 个目标测试 | 12/16；PSL-01/02/03/06 FAIL（挂点未命中，无效） | 12/16，同左 | 12/16，同左 | BLOCKED |
 | FullDebug FastMM 日志（ee6718e / 5ff349e） | 不适用 | 无日志 | 不适用 | BLOCKED |
-| 编译 bde12b9 / 728368a（第三版） | NOT_RUN | NOT_RUN | NOT_RUN | BLOCKED |
-| 定向红：728368a 上 PSL-01/02/03/05/06 各 3 次，PSL-09 | NOT_RUN | NOT_RUN | NOT_RUN | BLOCKED |
-| 定向绿：bde12b9 上 PSL-01..09、WQ-01..08 各 3 次 | NOT_RUN | NOT_RUN | NOT_RUN | BLOCKED |
+| 编译 bde12b9 / 728368a（第三版，所有者执行，24 次构建） | PASS | PASS | PASS | BLOCKED |
+| PSL-09（第三版，红绿两侧） | PASS | PASS | PASS | BLOCKED |
+| 定向红 728368a | 有效复现原问题（所有者报告） | 同左 | 同左 | BLOCKED |
+| 定向绿 bde12b9 | FAIL：PSL-01/03/06 得到 `EAcpJsonRpcError`（Peer stopped），PSL-02 Cancel 未入队却正常返回 | 同左 | 同左 | BLOCKED |
+| 编译 7e1e143 / f78bc60（第四版） | NOT_RUN | NOT_RUN | NOT_RUN | BLOCKED |
+| 定向红：f78bc60 上 PSL-01/02/03/05/06、WQ-09、WQ-10 各 3 次，PSL-09 | NOT_RUN | NOT_RUN | NOT_RUN | BLOCKED |
+| 定向绿：7e1e143 上 PSL-01..09、WQ-01..10 各 3 次 | NOT_RUN | NOT_RUN | NOT_RUN | BLOCKED |
 | 已有回归：default、pending-fix（含 WQ、LFS-01..13、SCL-01..09） | NOT_RUN | NOT_RUN | NOT_RUN | BLOCKED |
 | 基点对候选逐项比较（`compare_runs.py`） | NOT_RUN | NOT_RUN | NOT_RUN | BLOCKED |
 | 竞争压力：PSL-10（3 种受控情况各 200 轮）、PSL-11（200 轮有界随机） | NOT_RUN | NOT_RUN | NOT_RUN | BLOCKED |
@@ -49,29 +53,57 @@
 | 符号链接权限场景（fs-ntfs） | NOT_RUN | NOT_RUN | NOT_RUN | BLOCKED |
 | 真实后端闭环（候选提交） | NOT_RUN（未授权，未启动外部服务） | | | |
 
-## 3. 每个新测试在红、绿提交上的预期（阅读代码得出，未运行）
+## 3. 第四版的阅读级预判（红 f78bc60、绿 7e1e143）
 
-| 测试 | 集合 | 728368a（无修复）预期 | 候选提交预期 | 归因 |
+下表是按代码逐步推演的结果，**不是运行结果**。下次验收可以逐行对照；不一致的地方就是我的推演错了，请把实际消息贴回来。“依赖”一栏列出该预判所依赖、尚未或已经被实际运行证实的 RTL / 环境行为（编号见第 5 节）。
+
+### 3.1 新增和修改过的测试
+
+| 测试 | 红 f78bc60 预判 | 绿 7e1e143 预判 | 绿侧执行路径要点 | 依赖 |
 |---|---|---|---|---|
-| WQ-01..06 | default | PASS | PASS | 只增加了“闸门未超时”断言 |
-| WQ-07 | default | PASS | PASS | 新的同步用例，不依赖本轮修复 |
-| WQ-08 | default | PASS | PASS | 对照：未打开的闸门必须记为超时 |
-| PSL-01 | default | FAIL：Stop 在 Prompt 仍在发送路径内时释放了 peer（线程被永久挂起，须 `--isolate`） | PASS | 目标缺陷 |
-| PSL-02 | default | FAIL：同上，Cancel | PASS | 目标缺陷 |
-| PSL-03 | default | FAIL：同上，SetConfigOption | PASS | 目标缺陷 |
-| PSL-04 | default | PASS（回归保护） | PASS | 合法情况 1 |
-| PSL-05 | default | FAIL：Stop 后调用得到 `EAccessViolation` | PASS | 目标缺陷 |
-| PSL-06 | default | FAIL：同 PSL-01 | PASS | 目标缺陷 |
-| PSL-07 | default | PASS（回归保护） | PASS | 合法情况 4 |
-| PSL-08 | default | PASS（回归保护） | PASS | 多 agent 隔离 |
-| PSL-09 | default | PASS | PASS | 挂点匹配器的对照 |
-| PSL-10 | stress | FAIL（情况 2 或 3 的第一轮） | PASS | 目标缺陷 |
-| PSL-11 | stress | FAIL（预计 Stop 后的 Prompt 遇到 AV） | PASS | 目标缺陷 |
-| PSL-12 | stress | 不确定（旧代码在 Stop 后无调用时不触发缺陷） | PASS，阈值未校准 | 资源基线 |
-| PSL-13 | stress | PASS | PASS | 测量的负向对照 |
+| WQ-01..06 | PASS | PASS | 不涉及停止竞争；只多了“闸门未超时”断言 | — |
+| WQ-07 | PASS | PASS | Stop 时 writer 在 SendLine 内（Close 时记录），Close 放行后 SendLine 抛错不记录；之后的发送在 FStopping 检查处抛 `EAcpDisconnectedError` | R5 |
+| WQ-08 | PASS | PASS | 未打开的闸门记为超时，不算写出 | — |
+| WQ-09（新） | **FAIL**：outcome 为空（通知未入队却正常返回） | PASS：`EAcpDisconnectedError`，写出 0 行 | 通知被挡在 FStopping 检查之后、PushItem 之前；Stop 完成；放行后 PushItem 返回 wrSignaled 但未入队，新增的 `ShutDown` 检查抛错 | R2、R4 |
+| WQ-10（新） | **FAIL**：`EAcpJsonRpcError`（Peer stopped） | PASS：`EAcpDisconnectedError`，立即返回 | 同上，请求路径；旧代码 SendJson 正常返回，等到已被 Stop 失败的 pending | R2、R4 |
+| PSL-01 Prompt 在发送中 | **FAIL**：“Stop freed the JSON-RPC peer while a call was still inside it”，线程被挂起 | PASS：`EAcpDisconnectedError`，peer 在调用返回后释放 1 次 | AcquirePeer→挂在 SendJson；Stop：关闭标记、Peer.Stop（FailAllPending 失败掉它的 pending）、users=1 故转入 retired；放行后 PushItem 未入队→`ShutDown` 检查抛 Disconnected→SendRequest 释放 pending→RunPrompt 置 failed 并重抛→ReleasePeer 释放 peer | R1、R2、R4 |
+| PSL-02 Cancel 在发送中 | **FAIL**：同 PSL-01 | PASS：`EAcpDisconnectedError` | 同上，通知路径；第三版正是这里“未入队却正常返回” | R1、R2、R4 |
+| PSL-03 SetConfigOption 在发送中 | **FAIL**：同 PSL-01 | PASS：`EAcpDisconnectedError` | 同 PSL-01 | R1、R2、R4 |
+| PSL-04 三个等应答的 Prompt | PASS（有极窄的读已释放内存窗口，不预期出错） | PASS：每个都是 `EAcpJsonRpcError`（Peer stopped） | 已写出、在 Wait 中；Stop 的 FailAllPending 唤醒；这里 Peer stopped 是正确语义（请求已发出，被 Stop 失败） | R1 |
+| PSL-05 Stop 后调用 | **FAIL**：`EAccessViolation`（第二、三次验收已实测） | PASS（第二次验收已实测） | AcquirePeer 在分配前拒绝 | R6 |
+| PSL-06 重复 Stop | **FAIL**：同 PSL-01 | PASS | 第二次 Stop 因状态已是 stopped 直接返回；其余同 PSL-01 | R1、R2、R4 |
+| PSL-07 回调运行时 Stop | PASS | PASS（第二次验收已实测通过） | 回调中 Cancel：红侧在 FStopping 检查处抛、绿侧在 AcquirePeer 处抛，都是 `EAcpDisconnectedError` | — |
+| PSL-08 两个独立 agent | PASS | PASS（第二次验收已实测通过） | | — |
+| PSL-09 匹配器对照 | PASS（第三次验收已实测） | PASS（已实测） | | R1 |
+| PSL-10 受控 200 轮（stress） | **FAIL**：第 2 类第 1 轮“peer freed while the prompt was held” | PASS | 第 1 类期望 Peer stopped，第 2、3 类期望 Disconnected | R1、R2、R4 |
+| PSL-11 随机 200 轮（stress） | 很可能 FAIL（Stop 后的下一次 Prompt 访问空或已释放的 peer），不保证每次 | PASS | 结束方式只能是 Disconnected 或 Peer stopped；已声明 writer 在 Close 后写入的那一条 llError | R2、R4 |
+| PSL-12 资源基线（stress） | 不确定（缺陷不在这些场景里触发） | PASS 取决于未校准的 32 句柄上限 | | R5、R7 |
+| PSL-13 资源对照（stress） | PASS | PASS | | R7 |
 
-红失败必须看报告里的消息归因，例如 PSL-01 的消息是 “Stop freed the JSON-RPC peer while a call was still inside it”，PSL-05 的消息含 `EAccessViolation`。编译错误、找不到测试数据、测试自身超时都不算有效的红。
+### 3.2 已有测试
+
+两处产品改动的影响面：会话方法在 Stop 开始后被拒（已有测试没有在 Stop 后调用会话方法，已逐个检查 `.Stop;` 之后的代码）；`SendJson` 在队列已关闭时抛错（只影响“通过 FStopping 检查之后、Stop 关闭队列之前”的极窄窗口，原来在这个窗口里会静默丢弃）。因此预判两侧都与基点 `29fa796` 相同：
+
+| 测试 | 红、绿预判 |
+|---|---|
+| RUNNER01..14、RPC-01..13、BST、SES、TLOG、SCL-01..09、LFS-01..12、LIFE、LOG、PROC、RUN、STDERR、UPD、T01..T30（T03 real-agent、T22 fs-ntfs 不在 default） | 与基点相同 |
+| FA2-S05 | 与基点相同：各配置都 FAIL（已知） |
+| T23 | 与基点相同：Win64 FullDebug、Win32 Debug FAIL（已知） |
+| LFS-13 | 与基点相同：可能间歇失败；若失败请保留日志 |
+| FA2-P01..P04（pending-fix） | 与基点相同 |
 
 ## 4. 基线已知失败（不合并成统一白名单）
 
 来自 DUET_HANDOFF.md，本轮未复测：Win64 Debug 有 FA2-S05；Win64 FullDebug 和 Win32 Debug 有 T23、FA2-S05；LFS-13 曾间歇失败。`tools/regress/known-failures.json` 按配置分别列出 FA2-S05、T23，LFS-13 不列（复现时保留日志，单独判断是否相关）。
+
+## 5. 预判依赖的 RTL / 环境行为
+
+| 编号 | 行为 | 状态 |
+|---|---|---|
+| R1 | `TJSONObject.ToJSON` 把 `/` 写成 `\/` | 第二次验收实测证实；测试已改为解析 method |
+| R2 | `TThreadedQueue.PushItem` 在 `DoShutDown` 之后返回 wrSignaled 且不入队 | 由第三次验收的现象推断（Cancel 正常返回、请求得到 Peer stopped）；WQ-09/10 直接测它。若某个 RTL 版本改为返回 wrAbandoned，原有分支同样抛 `EAcpDisconnectedError` |
+| R3 | `PopItem` 在关闭后对空队列返回 wrSignaled（空项）或 wrAbandoned | 写线程两种都处理；未单独证实 |
+| R4 | `TThreadedQueue<T>.ShutDown` 属性存在 | **未编译证实**（第四版第一次用到） |
+| R5 | 线程被 join 并释放后不再出现在 Toolhelp 快照中 | 未证实；WQ-07、WQ-08、PSL-12 依赖 |
+| R6 | nil 对象上访问字段抛 `EAccessViolation` | 第二、三次验收实测证实（红 PSL-05） |
+| R7 | `GetProcessHandleCount` 可用，句柄噪声小于 32/100 轮 | 未证实，上限未校准 |

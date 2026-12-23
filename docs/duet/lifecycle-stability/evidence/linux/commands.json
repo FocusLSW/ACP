@@ -1,6 +1,6 @@
 {
  "schema": "acp-command-index/1",
- "input_commit": "bde12b96c9d57edb09b9259cdaa52919d4f69319",
+ "input_commit": "7e1e143ae7a6d26f5fe10446365ed5d0517031bf",
  "tree_clean": true,
  "platform": "linux",
  "python": "3.13.18",
@@ -16,14 +16,14 @@
     "HEAD"
    ],
    "cwd": "<repo>",
-   "started_utc": "2026-12-23T02:23:15.268090+00:00",
-   "ended_utc": "2026-12-23T02:23:15.383603+00:00",
-   "duration_s": 0.12,
+   "started_utc": "2026-12-23T02:40:15.294003+00:00",
+   "ended_utc": "2026-12-23T02:40:15.358200+00:00",
+   "duration_s": 0.06,
    "exit_code": 0,
    "timed_out": false,
    "timeout_s": 60,
    "log": "git-diff-check.log",
-   "input_commit": "bde12b96c9d57edb09b9259cdaa52919d4f69319",
+   "input_commit": "7e1e143ae7a6d26f5fe10446365ed5d0517031bf",
    "tree_clean": true
   },
   {
@@ -34,14 +34,14 @@
     "tools/windows/selftest/check_kit.py"
    ],
    "cwd": "<repo>",
-   "started_utc": "2026-12-23T02:23:15.384059+00:00",
-   "ended_utc": "2026-12-23T02:23:15.599724+00:00",
-   "duration_s": 0.22,
+   "started_utc": "2026-12-23T02:40:15.358646+00:00",
+   "ended_utc": "2026-12-23T02:40:15.523162+00:00",
+   "duration_s": 0.16,
    "exit_code": 0,
    "timed_out": false,
    "timeout_s": 900,
    "log": "kit-selftest.log",
-   "input_commit": "bde12b96c9d57edb09b9259cdaa52919d4f69319",
+   "input_commit": "7e1e143ae7a6d26f5fe10446365ed5d0517031bf",
    "tree_clean": true
   },
   {
@@ -53,14 +53,14 @@
     "--mutation-test"
    ],
    "cwd": "<repo>",
-   "started_utc": "2026-12-23T02:23:15.599821+00:00",
-   "ended_utc": "2026-12-23T02:23:20.685672+00:00",
-   "duration_s": 5.09,
+   "started_utc": "2026-12-23T02:40:15.523205+00:00",
+   "ended_utc": "2026-12-23T02:40:19.047036+00:00",
+   "duration_s": 3.52,
    "exit_code": 0,
    "timed_out": false,
    "timeout_s": 1800,
    "log": "kit-selftest-mutation.log",
-   "input_commit": "bde12b96c9d57edb09b9259cdaa52919d4f69319",
+   "input_commit": "7e1e143ae7a6d26f5fe10446365ed5d0517031bf",
    "tree_clean": true
   },
   {
@@ -72,14 +72,14 @@
     "--check"
    ],
    "cwd": "<repo>",
-   "started_utc": "2026-12-23T02:23:20.685727+00:00",
-   "ended_utc": "2026-12-23T02:23:20.717959+00:00",
+   "started_utc": "2026-12-23T02:40:19.047082+00:00",
+   "ended_utc": "2026-12-23T02:40:19.079120+00:00",
    "duration_s": 0.03,
    "exit_code": 0,
    "timed_out": false,
    "timeout_s": 300,
    "log": "fakeagent-scenarios-check.log",
-   "input_commit": "bde12b96c9d57edb09b9259cdaa52919d4f69319",
+   "input_commit": "7e1e143ae7a6d26f5fe10446365ed5d0517031bf",
    "tree_clean": true
   },
   {
@@ -91,14 +91,14 @@
     "--check"
    ],
    "cwd": "<repo>",
-   "started_utc": "2026-12-23T02:23:20.718006+00:00",
-   "ended_utc": "2026-12-23T02:23:20.749975+00:00",
+   "started_utc": "2026-12-23T02:40:19.079158+00:00",
+   "ended_utc": "2026-12-23T02:40:19.111086+00:00",
    "duration_s": 0.03,
    "exit_code": 0,
    "timed_out": false,
    "timeout_s": 300,
    "log": "fakeagent-fixtures-check.log",
-   "input_commit": "bde12b96c9d57edb09b9259cdaa52919d4f69319",
+   "input_commit": "7e1e143ae7a6d26f5fe10446365ed5d0517031bf",
    "tree_clean": true
   },
   {
@@ -109,14 +109,14 @@
     "tools/fakeagent/validate_scripts.py"
    ],
    "cwd": "<repo>",
-   "started_utc": "2026-12-23T02:23:20.750041+00:00",
-   "ended_utc": "2026-12-23T02:23:20.814281+00:00",
+   "started_utc": "2026-12-23T02:40:19.111152+00:00",
+   "ended_utc": "2026-12-23T02:40:19.175244+00:00",
    "duration_s": 0.06,
    "exit_code": 0,
    "timed_out": false,
    "timeout_s": 300,
    "log": "fakeagent-validate-structural.log",
-   "input_commit": "bde12b96c9d57edb09b9259cdaa52919d4f69319",
+   "input_commit": "7e1e143ae7a6d26f5fe10446365ed5d0517031bf",
    "tree_clean": true
   },
   {
@@ -127,14 +127,14 @@
     "tools/regress/selftest/test_compare_runs.py"
    ],
    "cwd": "<repo>",
-   "started_utc": "2026-12-23T02:23:20.814345+00:00",
-   "ended_utc": "2026-12-23T02:23:21.781682+00:00",
-   "duration_s": 0.97,
+   "started_utc": "2026-12-23T02:40:19.175285+00:00",
+   "ended_utc": "2026-12-23T02:40:19.841119+00:00",
+   "duration_s": 0.67,
    "exit_code": 0,
    "timed_out": false,
    "timeout_s": 600,
    "log": "compare-runs-selftest.log",
-   "input_commit": "bde12b96c9d57edb09b9259cdaa52919d4f69319",
+   "input_commit": "7e1e143ae7a6d26f5fe10446365ed5d0517031bf",
    "tree_clean": true
   },
   {
@@ -146,14 +146,14 @@
     "--mutation-test"
    ],
    "cwd": "<repo>",
-   "started_utc": "2026-12-23T02:23:21.781737+00:00",
-   "ended_utc": "2026-12-23T02:23:25.659357+00:00",
-   "duration_s": 3.88,
+   "started_utc": "2026-12-23T02:40:19.841164+00:00",
+   "ended_utc": "2026-12-23T02:40:22.310356+00:00",
+   "duration_s": 2.47,
    "exit_code": 0,
    "timed_out": false,
    "timeout_s": 900,
    "log": "compare-runs-mutation.log",
-   "input_commit": "bde12b96c9d57edb09b9259cdaa52919d4f69319",
+   "input_commit": "7e1e143ae7a6d26f5fe10446365ed5d0517031bf",
    "tree_clean": true
   },
   {
@@ -166,14 +166,14 @@
     "1"
    ],
    "cwd": "<repo>",
-   "started_utc": "2026-12-23T02:23:25.659454+00:00",
-   "ended_utc": "2026-12-23T02:23:25.724236+00:00",
-   "duration_s": 0.06,
+   "started_utc": "2026-12-23T02:40:22.310400+00:00",
+   "ended_utc": "2026-12-23T02:40:22.342223+00:00",
+   "duration_s": 0.03,
    "exit_code": 0,
    "timed_out": false,
    "timeout_s": 300,
    "log": "peer-lifetime-model-1.log",
-   "input_commit": "bde12b96c9d57edb09b9259cdaa52919d4f69319",
+   "input_commit": "7e1e143ae7a6d26f5fe10446365ed5d0517031bf",
    "tree_clean": true
   },
   {
@@ -186,14 +186,14 @@
     "2"
    ],
    "cwd": "<repo>",
-   "started_utc": "2026-12-23T02:23:25.724309+00:00",
-   "ended_utc": "2026-12-23T02:23:25.838968+00:00",
-   "duration_s": 0.11,
+   "started_utc": "2026-12-23T02:40:22.342260+00:00",
+   "ended_utc": "2026-12-23T02:40:22.406400+00:00",
+   "duration_s": 0.06,
    "exit_code": 0,
    "timed_out": false,
    "timeout_s": 300,
    "log": "peer-lifetime-model-2.log",
-   "input_commit": "bde12b96c9d57edb09b9259cdaa52919d4f69319",
+   "input_commit": "7e1e143ae7a6d26f5fe10446365ed5d0517031bf",
    "tree_clean": true
   },
   {
@@ -206,14 +206,14 @@
     "3"
    ],
    "cwd": "<repo>",
-   "started_utc": "2026-12-23T02:23:25.839024+00:00",
-   "ended_utc": "2026-12-23T02:23:26.355568+00:00",
-   "duration_s": 0.52,
+   "started_utc": "2026-12-23T02:40:22.406428+00:00",
+   "ended_utc": "2026-12-23T02:40:22.771298+00:00",
+   "duration_s": 0.36,
    "exit_code": 0,
    "timed_out": false,
    "timeout_s": 900,
    "log": "peer-lifetime-model-3.log",
-   "input_commit": "bde12b96c9d57edb09b9259cdaa52919d4f69319",
+   "input_commit": "7e1e143ae7a6d26f5fe10446365ed5d0517031bf",
    "tree_clean": true
   },
   {
@@ -239,14 +239,14 @@
     "AcpTestSuite.dpr"
    ],
    "cwd": "<repo>",
-   "started_utc": "2026-12-23T02:23:26.355632+00:00",
-   "ended_utc": "2026-12-23T02:23:26.671188+00:00",
-   "duration_s": 0.32,
+   "started_utc": "2026-12-23T02:40:22.771334+00:00",
+   "ended_utc": "2026-12-23T02:40:23.086153+00:00",
+   "duration_s": 0.31,
    "exit_code": 0,
    "timed_out": false,
    "timeout_s": 300,
    "log": "delphi-static-win64-debug.log",
-   "input_commit": "bde12b96c9d57edb09b9259cdaa52919d4f69319",
+   "input_commit": "7e1e143ae7a6d26f5fe10446365ed5d0517031bf",
    "tree_clean": true
   },
   {
@@ -272,14 +272,14 @@
     "AcpTestSuite.dpr"
    ],
    "cwd": "<repo>",
-   "started_utc": "2026-12-23T02:23:26.671255+00:00",
-   "ended_utc": "2026-12-23T02:23:26.987446+00:00",
-   "duration_s": 0.32,
+   "started_utc": "2026-12-23T02:40:23.086185+00:00",
+   "ended_utc": "2026-12-23T02:40:23.350750+00:00",
+   "duration_s": 0.26,
    "exit_code": 0,
    "timed_out": false,
    "timeout_s": 300,
    "log": "delphi-static-win32-debug.log",
-   "input_commit": "bde12b96c9d57edb09b9259cdaa52919d4f69319",
+   "input_commit": "7e1e143ae7a6d26f5fe10446365ed5d0517031bf",
    "tree_clean": true
   }
  ]

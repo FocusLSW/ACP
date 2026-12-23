@@ -6,7 +6,7 @@
 
 ```sh
 git clone https://github.com/FocusLSW/ACP acp && cd acp
-git checkout bde12b96c9d57edb09b9259cdaa52919d4f69319
+git checkout 7e1e143ae7a6d26f5fe10446365ed5d0517031bf
 python3 -I tools/regress/run_linux_checks.py --out-dir /tmp/acp-linux-checks
 echo $?
 ```
@@ -18,18 +18,18 @@ echo $?
 
 ## B. Windows：编译与定向红绿
 
-红版本用分支 `duet/lifecycle-stability-red` 的 `728368aa4ba511b6b854cb4a46b74d1060393ad5`：它是 `2decb27`（新测试、无产品修复）加上与绿版本相同的两次测试修补（E2010 编译修补、挂点改为解析 method）。不要再用 `2decb27`、`5ff349e` 做红：前者测试不能编译，后者 PSL-01/02/03/06 的挂点不会命中，那样得到的“失败”都不是目标缺陷。红绿两侧的测试完全相同，可用 `git diff 728368a bde12b9 -- Tests AcpTestSuite.dpr` 确认输出为空。
+红版本用分支 `duet/lifecycle-stability-red` 的 `f78bc6050c1185ad0b6dd7f3dac3da825689bdc8`：它是 `2decb27`（新测试、无产品修复）加上与绿版本完全相同的全部测试修补（E2010 编译修补、挂点解析 method、WQ-09/10、PSL-11 的预期错误声明），不含任何产品修复。不要再用 `2decb27`、`5ff349e`、`728368a` 做红：它们的测试与绿版不同。红绿两侧的测试完全相同，可用 `git diff f78bc60 7e1e143 -- Tests AcpTestSuite.dpr` 确认输出为空。
 （需要 Delphi 12 命令行编译器；FullDebug 还需要 FastMM4）
 
 每个配置分别做。下面以 Win64 Debug 为例；FullDebug 加 `-Configuration FullDebug -FastMM4Dir <FastMM4 目录>`；Win32 加 `-Platform Win32`。
 
 ```bat
-git clone https://github.com/FocusLSW/ACP acp-red && cd acp-red && git checkout 728368aa4ba511b6b854cb4a46b74d1060393ad5
+git clone https://github.com/FocusLSW/ACP acp-red && cd acp-red && git checkout f78bc6050c1185ad0b6dd7f3dac3da825689bdc8
 python -I tools\regress\hash_inputs.py --repo . --phase pre --out C:\acpval\red-manifest-source.json
 tools\windows\validate.cmd -Suites default -OutDir C:\acpval\red-win64-debug
 python -I tools\regress\hash_inputs.py --repo . --phase pre --bin C:\acpval\red-win64-debug\bin --out C:\acpval\red-manifest-pre.json
 cd C:\acpval\red-win64-debug\bin
-cmd /v:on /c "for %T in (PSL-01 PSL-02 PSL-03 PSL-05 PSL-06) do @for /L %N in (1,1,3) do @(AcpTestSuite.exe --run-one=%T --isolate --data-dir=<repo>\Tests --json=C:\acpval\red-%T-%N.json & echo %T run %N exit=!ERRORLEVEL!)" > C:\acpval\red-exitcodes.txt
+cmd /v:on /c "for %T in (PSL-01 PSL-02 PSL-03 PSL-05 PSL-06 WQ-09 WQ-10) do @for /L %N in (1,1,3) do @(AcpTestSuite.exe --run-one=%T --isolate --data-dir=<repo>\Tests --json=C:\acpval\red-%T-%N.json & echo %T run %N exit=!ERRORLEVEL!)" > C:\acpval\red-exitcodes.txt
 cd <repo>
 python -I tools\regress\hash_inputs.py --repo . --phase post --bin C:\acpval\red-win64-debug\bin --out C:\acpval\red-manifest-post.json
 ```
@@ -37,11 +37,11 @@ python -I tools\regress\hash_inputs.py --repo . --phase post --bin C:\acpval\red
 - 这是在交互式命令提示符中输入的写法（`%T` 单个百分号；写进 .cmd 文件时要改成 `%%T`）。每次运行的退出码写在 `red-exitcodes.txt`，预期都是 1。
 - `validate.cmd` 的退出码在红提交上预期为 1（这些 PSL 测试在 default 集合里）。
 - 先看挂点是否命中：PSL-01/02/03/06 若报 “the call is held inside its send” 失败，说明挂点没有命中，这次红无效，不能归因。另外跑一次 `--run-one=PSL-09`（匹配器对照），它在红绿两侧都必须 PASS。
-- 预期：每个 `red-PSL-*.json` 中该测试为 FAIL，消息分别含 “Stop freed the JSON-RPC peer while a call was still inside it”（PSL-01/02/03/06）或 `EAccessViolation`（PSL-05）。`--isolate` 是必须的：PSL-01 等在发现缺陷后会把被挡住的线程永久挂起，而不是让它在已释放的内存上继续。
+- 预期：每个 `red-PSL-*.json` 中该测试为 FAIL，消息分别含 “Stop freed the JSON-RPC peer while a call was still inside it”（PSL-01/02/03/06）、`EAccessViolation`（PSL-05）、outcome 为空即未入队却正常返回（WQ-09）、`EAcpJsonRpcError`（WQ-10）。逐项预判见 TEST_MATRIX.md 第 3 节。`--isolate` 是必须的：PSL-01 等在发现缺陷后会把被挡住的线程永久挂起，而不是让它在已释放的内存上继续。
 - 若红失败的原因是编译错误、找不到测试数据或测试自身超时，这次红无效。
 - `red-manifest-pre.json` 与 `red-manifest-post.json` 中 `binaries` 的 SHA-256 必须一致，否则这次运行用的不是事前记录的字节。
 
-绿：同样的步骤，提交换成候选提交 `bde12b96c9d57edb09b9259cdaa52919d4f69319`（或之后只含文档的提交），目标测试换成 `PSL-01 PSL-02 PSL-03 PSL-04 PSL-05 PSL-06 PSL-07 PSL-08 PSL-09 WQ-01 WQ-02 WQ-03 WQ-04 WQ-05 WQ-06 WQ-07 WQ-08`，预期全部 PASS。
+绿：同样的步骤，提交换成候选提交 `7e1e143ae7a6d26f5fe10446365ed5d0517031bf`（或之后只含文档的提交），目标测试换成 `PSL-01 PSL-02 PSL-03 PSL-04 PSL-05 PSL-06 PSL-07 PSL-08 PSL-09 WQ-01 WQ-02 WQ-03 WQ-04 WQ-05 WQ-06 WQ-07 WQ-08 WQ-09 WQ-10`，预期全部 PASS。
 
 ## C. Windows：完整回归与逐项比较
 
@@ -50,9 +50,9 @@ rem 基点：输入分支 HEAD
 git -C <base-clone> checkout 29fa7960c92b69bb3282280b8108c6dab4c3eea8
 <base-clone>\tools\windows\validate.cmd -OutDir C:\acpval\base-win64-debug
 rem 候选
-git -C <cand-clone> checkout bde12b96c9d57edb09b9259cdaa52919d4f69319
+git -C <cand-clone> checkout 7e1e143ae7a6d26f5fe10446365ed5d0517031bf
 <cand-clone>\tools\windows\validate.cmd -OutDir C:\acpval\cand-win64-debug
-python -I <cand-clone>\tools\regress\compare_runs.py --baseline C:\acpval\base-win64-debug --candidate C:\acpval\cand-win64-debug --known <cand-clone>\tools\regress\known-failures.json --base-commit 29fa7960c92b69bb3282280b8108c6dab4c3eea8 --candidate-commit bde12b96c9d57edb09b9259cdaa52919d4f69319 --json-out C:\acpval\cmp-win64-debug.json
+python -I <cand-clone>\tools\regress\compare_runs.py --baseline C:\acpval\base-win64-debug --candidate C:\acpval\cand-win64-debug --known <cand-clone>\tools\regress\known-failures.json --base-commit 29fa7960c92b69bb3282280b8108c6dab4c3eea8 --candidate-commit 7e1e143ae7a6d26f5fe10446365ed5d0517031bf --json-out C:\acpval\cmp-win64-debug.json
 echo %ERRORLEVEL%
 ```
 

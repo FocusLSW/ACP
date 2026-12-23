@@ -1,10 +1,10 @@
 {
  "schema": "acp-input-manifest/1",
  "phase": "pre",
- "collected_utc": "2026-12-23T02:23:27.088518+00:00",
- "note": "source manifest of candidate commit bde12b9 taken in the Linux environment that wrote it; no Delphi binaries exist here, so the binaries list is empty",
+ "collected_utc": "2026-12-23T02:40:23.417829+00:00",
+ "note": "source manifest of candidate commit 7e1e143 taken in the Linux environment that wrote it; no Delphi binaries exist here, so the binaries list is empty",
  "git": {
-  "head": "bde12b96c9d57edb09b9259cdaa52919d4f69319",
+  "head": "7e1e143ae7a6d26f5fe10446365ed5d0517031bf",
   "clean": true
  },
  "sources": [
@@ -25,8 +25,8 @@
   },
   {
    "path": "ACP/Acp.JsonRpc.pas",
-   "sha256": "14b050cd691b371b326d19d9b852faacb4f2e168c171a641f116a23bd819e00c",
-   "size": 32063
+   "sha256": "93493cf1433e0a4bcece77ecd38afb0f9fe757134129372938c66162ef31a2d5",
+   "size": 33152
   },
   {
    "path": "ACP/Acp.JsonUtils.pas",
@@ -220,8 +220,8 @@
   },
   {
    "path": "Tests/Acp.Tests.PromptStop.pas",
-   "sha256": "6bda0594656f47fc5112050160570ad66d5d6e8edc1124af107bcb7426f2f7ba",
-   "size": 38706
+   "sha256": "b14547005182b57034ee84cee73c57922fd00e7c541c89fd545e143171c98c0e",
+   "size": 39140
   },
   {
    "path": "Tests/Acp.Tests.RunSummary.pas",
@@ -255,8 +255,8 @@
   },
   {
    "path": "Tests/Acp.Tests.WriterQueue.pas",
-   "sha256": "15162d360f4ac9ebcb7997ef738155f9e04e2a9215cc4081f349b91f75a51f56",
-   "size": 27660
+   "sha256": "75f8dde2cbdc573d1ad152329f9bb30923248a12a207cc78fb2402afe6878fad",
+   "size": 33834
   },
   {
    "path": "Tests/Codex_ACP_OpenCode_Test.md",
