@@ -58,6 +58,7 @@ echo %ERRORLEVEL%
 
 - 基点上没有 PSL-*、WQ-07、WQ-08：它们是“新测试”，`compare_runs.py` 要求它们在候选上 PASS，不会因基线缺失而忽略。
 - 预期 verdict：`NO_REGRESSION_WITH_RETAINED`（FA2-S05 等按配置保留），**不是** “全部通过”。`ALL_PASS` 只有在没有任何保留失败时出现。
+- 更正（第四版实际运行）：上一条预期在两种情况下达不到，比较会判 `REGRESSION`（退出码 1）。① Win64 FullDebug 和 Win32 Debug：T23 的失败消息含内存错误，`compare_runs.py` 对内存错误和 FastMM 日志一律不豁免，即使列在 `known-failures.json` 中。② 账户不能创建符号链接时：T22 在基点和候选都是 SKIP，但它不在 `known-failures.json` 中。此时逐条查看 `BLOCK` 项是否在基点上同样存在；不要为此改脚本或已知失败清单。
 - 若 LFS-13 失败：保留 `results\runs\default\` 下的日志，单独判断是否与本轮改动相关；它不在 `known-failures.json` 中，比较会判 REGRESSION。
 - 对 Win64 FullDebug、Win32 Debug 重复，基点和候选必须是同一配置。
 
