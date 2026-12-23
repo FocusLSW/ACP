@@ -811,10 +811,23 @@ begin
   { PushItem reports a full queue (wrTimeout after the 1 ms push timeout) or
     a shut-down queue (wrAbandoned) through its result, never by raising.
     Ignoring that result used to drop the line silently while the caller
-    believed it was sent. A successful return now means the line is queued
-    and the writer thread will write it, in call order. The raw-message hook
-    above has already seen the line (it runs first to keep its order against
-    the agent's replies); a rejected line is logged here as not sent. }
+    believed it was sent.
+
+    What a send call reports, and no more:
+      - attempted: every call that gets here; the raw-message hook above has
+        already seen the line, so the hook also sees attempts that are then
+        rejected (it runs first to keep its order against the agent's
+        replies; a rejected line is logged here as not sent);
+      - accepted (normal return): the line is in the bounded queue. That is
+        NOT a delivery guarantee: the writer thread writes it later, unless
+        Stop shuts the queue down first (accepted but unwritten lines are
+        then discarded without a report) or the transport fails (the writer
+        only logs that, the caller is not told);
+      - rejected (raises): the line was not enqueued; EAcpTransportError when
+        the queue is full, EAcpDisconnectedError when the peer is stopping.
+    Order: the writer writes in queue order, i.e. the order in which pushes
+    completed. Lines of one calling thread keep that thread's call order;
+    calls from different threads have no global call order. }
   case FWriterQueue.PushItem(Line) of
     wrSignaled:
       ;
