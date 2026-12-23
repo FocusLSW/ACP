@@ -421,6 +421,9 @@ begin
     begin
       Rig.Free;
       Done.Free;
+      { Body is captured by the closures built from it, so this frame holds a
+        reference to itself until the variable is cleared. }
+      Body := nil;
     end;
   end;
 end;
