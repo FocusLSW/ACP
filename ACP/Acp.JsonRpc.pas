@@ -91,7 +91,14 @@ type
     constructor Create(Transport: IAcpTransport; Logger: IAcpLogger = nil);
     destructor Destroy; override;
     procedure Start;
+    { Joins the reader and writer threads, each for a bounded time. A thread
+      that has not ended by then is left running and IOThreadsExited stays
+      False: the peer, and everything its handlers use, must then be kept. }
     procedure Stop;
+    { True on this peer's reader or writer thread, where Stop cannot join. }
+    function IsCurrentThreadIOThread: Boolean;
+    { True when no reader or writer thread of this peer is running. }
+    function IOThreadsExited: Boolean;
     function SendRequest(const Method: string; Params: TJSONObject; TimeoutMs: Cardinal = 30000; HardTimeoutMs: Cardinal = 0): TJSONObject;
     procedure SendNotification(const Method: string; Params: TJSONObject);
     procedure SendResponse(const Id: TAcpRpcId; Result: TJSONObject);
@@ -264,6 +271,19 @@ end;
 destructor TAcpJsonRpcPeer.Destroy;
 begin
   Stop;
+  { TAcpAgent frees a peer only once IOThreadsExited. A direct user of this
+    class that frees it earlier gets no protection: the thread is detached
+    rather than waited for. }
+  if Assigned(FReaderThread) then
+    if WaitForSingleObject(FReaderThread.Handle, 0) = WAIT_OBJECT_0 then
+      FreeAndNil(FReaderThread)
+    else
+      FReaderThread.FreeOnTerminate := True;
+  if Assigned(FWriterThread) then
+    if WaitForSingleObject(FWriterThread.Handle, 0) = WAIT_OBJECT_0 then
+      FreeAndNil(FWriterThread)
+    else
+      FWriterThread.FreeOnTerminate := True;
   FWriterQueue.Free;
   FRequestHandlers.Free;
   FNotificationHandlers.Free;
@@ -320,9 +340,9 @@ const
     returns False when the transport enters atsError; the writer's PopItem
     returns wrAbandoned after DoShutDown). This 10-second cap is pure
     defense-in-depth so a UI caller waiting synchronously on Stop can never
-    hang indefinitely on a stuck thread. If the timeout fires the thread is
-    orphaned (FreeOnTerminate := True) rather than blocking on Free, which
-    would call WaitFor again internally. }
+    hang indefinitely on a stuck thread. If the timeout fires the thread
+    object is kept: IOThreadsExited reports it, and the owner keeps the peer
+    until the thread has ended. }
   THREAD_JOIN_TIMEOUT_MS = 10000;
 begin
   if FStopping then Exit;
@@ -347,9 +367,7 @@ begin
       if Assigned(FLogger) then
         FLogger.Log(llWarn,
           'Reader thread did not exit within ' +
-          IntToStr(THREAD_JOIN_TIMEOUT_MS) + 'ms, orphaning');
-      FReaderThread.FreeOnTerminate := True;
-      FReaderThread := nil;
+          IntToStr(THREAD_JOIN_TIMEOUT_MS) + 'ms, left running');
     end;
   end;
 
@@ -363,9 +381,7 @@ begin
       if Assigned(FLogger) then
         FLogger.Log(llWarn,
           'Writer thread did not exit within ' +
-          IntToStr(THREAD_JOIN_TIMEOUT_MS) + 'ms, orphaning');
-      FWriterThread.FreeOnTerminate := True;
-      FWriterThread := nil;
+          IntToStr(THREAD_JOIN_TIMEOUT_MS) + 'ms, left running');
     end;
   end;
 
@@ -373,6 +389,24 @@ begin
 
   if Assigned(FLogger) then
     FLogger.Log(llInfo, 'JSON-RPC peer stopped');
+end;
+
+function TAcpJsonRpcPeer.IsCurrentThreadIOThread: Boolean;
+var
+  Current: TThreadID;
+begin
+  Current := TThread.CurrentThread.ThreadID;
+  Result := (Assigned(FReaderThread) and (FReaderThread.ThreadID = Current)) or
+    (Assigned(FWriterThread) and (FWriterThread.ThreadID = Current));
+end;
+
+function TAcpJsonRpcPeer.IOThreadsExited: Boolean;
+begin
+  Result :=
+    ((FReaderThread = nil) or
+     (WaitForSingleObject(FReaderThread.Handle, 0) = WAIT_OBJECT_0)) and
+    ((FWriterThread = nil) or
+     (WaitForSingleObject(FWriterThread.Handle, 0) = WAIT_OBJECT_0));
 end;
 
 procedure TAcpJsonRpcPeer.DoReaderLoop;

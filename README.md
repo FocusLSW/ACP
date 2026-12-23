@@ -173,9 +173,17 @@ AcpDashboardGUI.exe         # Multi-tab VCL GUI (Session Monitor + Task Queue + 
   waits for its answer fails with `EAcpJsonRpcError`; a call that starts
   after `Stop` has begun raises `EAcpDisconnectedError` before it sends
   anything. `Stop` does not wait for those calls, but the agent must not be
-  freed until they have returned. Do not call `Stop` or `Free` from a
-  session's `OnEvent`, from `OnDisconnected` or from a permission policy:
-  `Stop` waits for the thread those run on.
+  freed until they have returned.
+- **Stop and callbacks**: `Stop` and `Free` called from a session's
+  `OnEvent`, from `OnDisconnected` or from a permission policy of the same
+  agent raise `EAcpError` and do nothing, because those run on the thread
+  `Stop` waits for. Hand the work to another thread.
+- **A callback or write that does not return**: `Stop` waits 10 s per
+  thread, then logs an error and completes. The agent keeps what that thread
+  can still reach and reclaims it after the thread has ended (at a later
+  `Start` or `Free` of any agent). While four agents are in that state,
+  `Start` raises `EAcpError`. Objects your callbacks point at are not
+  protected.
 - **OneDrive sync path**: if this repo lives under a OneDrive folder, the
   compiler may occasionally emit `Fatal: F2039 Could not create output file`.
   This is OneDrive momentarily locking the output `.exe`, not a leftover

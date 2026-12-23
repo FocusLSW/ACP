@@ -56,8 +56,8 @@ type
     { Called on the JSON-RPC reader thread for each session/update of this
       session. Set it right after NewSession, before the first Prompt:
       assigning it while an update is being dispatched is a data race on
-      the method reference. Do not call TAcpAgent.Stop or Free from it: Stop
-      waits for the reader thread, i.e. for this very callback. }
+      the method reference. TAcpAgent.Stop and Free raise EAcpError when
+      called from it, because Stop waits for the reader thread. }
     property OnEvent: TAcpEventCallback read FOnEvent write FOnEvent;
     property ConfigOptions: TArray<TAcpSessionConfigOption> read GetConfigOptions;
   end;
@@ -121,9 +121,24 @@ type
     (free it only after they have returned, e.g. after joining the threads
     that make them); Stop must not run concurrently with another TAcpAgent
     method (a second, overlapping Stop returns at once without waiting for
-    the first); Stop must not be called from a session callback (OnEvent),
-    from OnDisconnected or from a permission policy, because it waits for
-    the reader thread those run on. }
+    the first).
+
+    Stop and Free from a session callback (OnEvent), from OnDisconnected or
+    from a permission policy of this agent raise EAcpError and do nothing:
+    those run on the reader thread, which Stop has to wait for. Hand the work
+    to another thread. Stopping another agent from there is allowed.
+
+    Stop waits a bounded time (10 s per thread) for the reader and writer
+    threads. If one does not end (a callback or a transport write that does
+    not return), Stop logs an llError and completes, and the agent keeps
+    everything that thread can reach: peer, transport, sessions, audit log,
+    logger, policy and the callback references. Free then returns without
+    releasing them; they are reclaimed at a later Start or Free of any agent,
+    or at unit finalization, once the thread has ended. If it never ends they
+    stay until the process exits. While four agents of the process have such
+    a thread, Start raises EAcpError. What the callbacks point at outside the
+    agent (a form, an object of the caller) is not protected: keep it alive,
+    or do not let callbacks block. }
   TAcpAgent = class
   private
     FConfig: TAcpAgentConfig;
@@ -157,6 +172,12 @@ type
     FPeerClosed: Boolean;
     FRetiredPeer: TAcpJsonRpcPeer;
     FStopClaimed: Boolean;
+    { Set when Stop had to leave a peer thread running; see AbandonedAgents.
+      FRetiredPeer then holds that peer until the agent is released. }
+    FAbandoned: Boolean;
+    FKeepInstance: Boolean;   { Destroy returns without releasing the memory }
+    FReclaimable: Boolean;    { freed by the owner; guarded by AbandonedLock }
+    procedure ReleaseResources;
     function AcquirePeer: TAcpJsonRpcPeer;
     procedure ReleasePeer;
     procedure HandleSessionUpdate(const Params: TJSONObject);
@@ -169,6 +190,7 @@ type
     constructor Create; overload;
     constructor Create(Config: TAcpAgentConfig; Logger: IAcpLogger = nil); overload;
     destructor Destroy; override;
+    procedure FreeInstance; override;
     procedure Start;
     procedure Stop;
     function NewSession(const Cwd: string; const McpServers: TJSONArray = nil): TAcpSession;
@@ -214,8 +236,8 @@ type
     function ProcessId: DWORD;
     { Fired once, on the JSON-RPC reader thread, when the transport to the
       agent breaks unexpectedly; a normal Stop does not fire it. Do not call
-      Stop or Free from it (Stop would wait for this very thread): hand the
-      work to another thread. }
+      Stop or Free from it (both raise EAcpError there): hand the work to
+      another thread. }
     property OnDisconnected: TThreadProcedure read FOnDisconnected write FOnDisconnected;
     property OnRawMessage: TAcpRawMessageEvent read FOnRawMessage write FOnRawMessage;
     property PermissionPolicy: IAcpPermissionPolicy read FPermissionPolicy write FPermissionPolicy;
@@ -224,6 +246,58 @@ type
   end;
 
 implementation
+
+const
+  { Agents whose Stop left a thread running before Start is refused. }
+  MAX_STUCK_AGENTS = 4;
+
+var
+  { Agents whose Stop left a peer thread running. An entry leaves the list
+    when its owner frees the agent after the thread has ended, or when
+    ReclaimAbandoned finds both true. }
+  AbandonedLock: TCriticalSection;
+  AbandonedAgents: TList<TAcpAgent>;
+
+{ Releases the agents that were freed by their owner and whose threads have
+  ended since. Returns how many agents still have a running thread. }
+function ReclaimAbandoned: Integer;
+var
+  Ready: TList<TAcpAgent>;
+  Agent: TAcpAgent;
+  I: Integer;
+begin
+  Result := 0;
+  { nil once this unit is finalized; an agent may be freed after that. }
+  if AbandonedLock = nil then
+    Exit;
+  Ready := TList<TAcpAgent>.Create;
+  try
+    AbandonedLock.Enter;
+    try
+      for I := AbandonedAgents.Count - 1 downto 0 do
+      begin
+        Agent := AbandonedAgents[I];
+        if not Agent.FRetiredPeer.IOThreadsExited then
+          Inc(Result)
+        else if Agent.FReclaimable then
+        begin
+          Ready.Add(Agent);
+          AbandonedAgents.Delete(I);
+        end;
+      end;
+    finally
+      AbandonedLock.Leave;
+    end;
+    { Outside the lock: releasing runs destructors of user objects. }
+    for Agent in Ready do
+    begin
+      Agent.ReleaseResources;
+      Agent.FreeInstance;
+    end;
+  finally
+    Ready.Free;
+  end;
+end;
 
 { TAcpAgentConfig }
 
@@ -604,9 +678,58 @@ begin
 end;
 
 destructor TAcpAgent.Destroy;
+var
+  StillRunning: Boolean;
 begin
+  { Checked before anything is torn down: an exception from here leaves the
+    agent whole and running. }
+  if Assigned(FPeer) and FPeer.IsCurrentThreadIOThread then
+    raise EAcpError.Create(
+      'TAcpAgent cannot be freed from a callback on its own reader thread');
   Stop;
 
+  if FAbandoned then
+  begin
+    AbandonedLock.Enter;
+    try
+      StillRunning := not FRetiredPeer.IOThreadsExited;
+      if not StillRunning then
+        AbandonedAgents.Remove(Self);
+    finally
+      AbandonedLock.Leave;
+    end;
+    if StillRunning then
+    begin
+      { FreeInstance keeps the object; ReclaimAbandoned releases it later. }
+      FKeepInstance := True;
+      Exit;
+    end;
+  end;
+
+  ReleaseResources;
+  inherited;
+  ReclaimAbandoned;
+end;
+
+procedure TAcpAgent.FreeInstance;
+begin
+  if FKeepInstance then
+  begin
+    FKeepInstance := False;
+    { Last touch by the freeing thread: from here the agent may be reclaimed. }
+    AbandonedLock.Enter;
+    try
+      FReclaimable := True;
+    finally
+      AbandonedLock.Leave;
+    end;
+  end
+  else
+    inherited;
+end;
+
+procedure TAcpAgent.ReleaseResources;
+begin
   FSessionsLock.Enter;
   try
     for var Pair in FSessions do
@@ -624,7 +747,6 @@ begin
   FSessionsLock.Free;
   FInitializeResult.Free;
   FreeAndNil(FAuditLog);
-  inherited;
 end;
 
 procedure TAcpAgent.SetState(Value: TAcpAgentState);
@@ -672,6 +794,9 @@ begin
     instance (and the sessions refer to its connection). }
   if FStartedOnce then
     raise EAcpError.Create('TAcpAgent cannot restart after Stop; create a new TAcpAgent instance');
+  if ReclaimAbandoned >= MAX_STUCK_AGENTS then
+    raise EAcpError.Create('Too many stopped agents still have a running ' +
+      'thread (a callback or a write that does not return): restart the process');
   FStartedOnce := True;
 
   SetState(aasStarting);
@@ -822,6 +947,10 @@ begin
   try
     if FStopClaimed then
       Exit;
+    { Before anything changes: a refused Stop leaves the agent running. }
+    if Assigned(FPeer) and FPeer.IsCurrentThreadIOThread then
+      raise EAcpError.Create('TAcpAgent.Stop cannot be called from a callback ' +
+        'on the agent''s own reader thread');
     FStopClaimed := True;
     FPeerClosed := True;
     Peer := FPeer;
@@ -851,14 +980,36 @@ begin
       SendRequest. Not under FSessionsLock: a callback on the reader thread
       may take it (CloseSession) and Stop waits for that thread. }
     Peer.Stop;
+    if not Peer.IOThreadsExited then
+    begin
+      { That thread still runs code of this agent and of the peer: keep both
+        (see the class comment). }
+      FSessionsLock.Enter;
+      try
+        FAbandoned := True;
+        FRetiredPeer := Peer;
+      finally
+        FSessionsLock.Leave;
+      end;
+      AbandonedLock.Enter;
+      try
+        AbandonedAgents.Add(Self);
+      finally
+        AbandonedLock.Leave;
+      end;
+      if Assigned(FLogger) then
+        FLogger.Log(llError, 'Stop: a JSON-RPC thread did not exit; the agent''s ' +
+          'resources are kept until it does');
+      Peer := nil;
+    end;
     { Free only when no call is inside the peer. A call that took the peer
       before Stop began may still be in its send path; it returns promptly
       (its send is refused or its request has just been failed) and the last
       such call frees the peer in ReleasePeer. Stop does not wait for it. }
     FSessionsLock.Enter;
     try
-      FreePeerNow := FPeerUsers = 0;
-      if not FreePeerNow then
+      FreePeerNow := (Peer <> nil) and (FPeerUsers = 0);
+      if (Peer <> nil) and not FreePeerNow then
         FRetiredPeer := Peer;
     finally
       FSessionsLock.Leave;
@@ -1066,7 +1217,7 @@ begin
   FSessionsLock.Enter;
   try
     Dec(FPeerUsers);
-    if (FPeerUsers = 0) and Assigned(FRetiredPeer) then
+    if (FPeerUsers = 0) and Assigned(FRetiredPeer) and not FAbandoned then
     begin
       ToFree := FRetiredPeer;
       FRetiredPeer := nil;
@@ -1327,5 +1478,15 @@ begin
     Session.LeaveCall;
   end;
 end;
+
+initialization
+  AbandonedLock := TCriticalSection.Create;
+  AbandonedAgents := TList<TAcpAgent>.Create;
+
+finalization
+  { Whatever still has a running thread is left to the process exit. }
+  ReclaimAbandoned;
+  FreeAndNil(AbandonedAgents);
+  FreeAndNil(AbandonedLock);
 
 end.
