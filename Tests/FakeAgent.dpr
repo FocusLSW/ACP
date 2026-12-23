@@ -7,7 +7,7 @@ program FakeAgent;
 
   Options:
     --mode=<normal|permission|permission_file|permission_file_out|
-            malformed|crash|no-response>
+            malformed|crash|no-response|stall-stdin|stderr-holder|sleep>
     --delay=<ms>               sleep before handling each request
     --response-timeout=<ms>    how long to wait for the client's answer to an
                                agent->client request (default 10000)
@@ -79,6 +79,38 @@ begin
   WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), Bytes[0], Length(Bytes), Written, nil);
 end;
 
+{ stderr-holder: start a grandchild that inherits the std handles and lives on
+  after this process, so the client's stderr pipe does not break when this one
+  exits. Its PID goes to stderr-holder.pid in the working directory. }
+procedure StartStderrHolder;
+var
+  SI: TStartupInfo;
+  PI: TProcessInformation;
+  Cmd: string;
+  F: TStringList;
+begin
+  FillChar(SI, SizeOf(SI), 0);
+  SI.cb := SizeOf(SI);
+  SI.dwFlags := STARTF_USESTDHANDLES;
+  SI.hStdInput := 0;
+  SI.hStdOutput := 0;
+  SI.hStdError := GetStdHandle(STD_ERROR_HANDLE);
+  Cmd := '"' + ParamStr(0) + '" --mode=sleep';
+  UniqueString(Cmd);
+  if not CreateProcess(nil, PChar(Cmd), nil, nil, True, CREATE_NO_WINDOW, nil,
+    nil, SI, PI) then
+    Halt(4);
+  F := TStringList.Create;
+  try
+    F.Text := IntToStr(PI.dwProcessId);
+    F.SaveToFile('stderr-holder.pid');
+  finally
+    F.Free;
+  end;
+  CloseHandle(PI.hThread);
+  CloseHandle(PI.hProcess);
+end;
+
 procedure StartStdinReader;
 begin
   TThread.CreateAnonymousThread(
@@ -87,7 +119,17 @@ begin
       L: string;
     begin
       while ReadLine(L) do
+      begin
         GLines.PushItem(L);
+        { stall-stdin: after session/new, stop draining stdin, so that a large
+          message blocks the client's write. Ends by itself after 2 minutes. }
+        if (GMode = 'stall-stdin') and (Pos('session', L) > 0) and
+           (Pos('new', L) > 0) then
+        begin
+          Sleep(120000);
+          ExitProcess(3);
+        end;
+      end;
       GLines.PushItem(EOF_MARKER);
     end).Start;
 end;
@@ -493,6 +535,14 @@ begin
     end;
     if GDelay < 0 then
       GDelay := 0;
+
+    if GMode = 'sleep' then
+    begin
+      Sleep(60000);
+      Halt(0);
+    end;
+    if GMode = 'stderr-holder' then
+      StartStderrHolder;
 
     GLines := TThreadedQueue<string>.Create(4096, INFINITE, 100);
     GDeferred := TQueue<string>.Create;
