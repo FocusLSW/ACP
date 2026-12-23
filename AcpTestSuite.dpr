@@ -54,7 +54,8 @@ uses
   Acp.Tests.Lifecycle in 'Tests\Acp.Tests.Lifecycle.pas',
   Acp.Tests.SessionLifetime in 'Tests\Acp.Tests.SessionLifetime.pas',
   Acp.Tests.WriterQueue in 'Tests\Acp.Tests.WriterQueue.pas',
-  Acp.Tests.PromptStop in 'Tests\Acp.Tests.PromptStop.pas';
+  Acp.Tests.PromptStop in 'Tests\Acp.Tests.PromptStop.pas',
+  Acp.Tests.StopSafety in 'Tests\Acp.Tests.StopSafety.pas';
 
 begin
   {$IFDEF ACP_FASTMM_FULLDEBUG}
