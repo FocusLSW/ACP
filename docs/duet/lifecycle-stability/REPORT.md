@@ -2,10 +2,10 @@
 
 - 分支：`duet/lifecycle-stability`（自 `duet/queue-full-handoff`）
 - 读取的输入 HEAD：`29fa7960c92b69bb3282280b8108c6dab4c3eea8`
-- 候选代码提交（绿）：`ee6718e9173de0ad931e79e881b9b8562334e5a7`（之后只有文档和证据提交）
-- 红版本：分支 `duet/lifecycle-stability-red`，提交 `5ff349e19e00444de10e02509b506451b676b423`（= `2decb27` 加同一个测试编译修补，不含产品修复）
-- 第一版候选 `275aba2` 已被独立验收否决：测试套件编译失败，见第 0 节。
-- 任务状态：PARTIAL。第一版候选没有通过独立验收（测试套件编译失败）；修补后的版本还没有被编译，修复是否有效仍未验证。
+- 候选代码提交（绿）：`bde12b96c9d57edb09b9259cdaa52919d4f69319`（之后只有文档和证据提交）
+- 红版本：分支 `duet/lifecycle-stability-red`，提交 `728368aa4ba511b6b854cb4a46b74d1060393ad5`（= `2decb27` 加与绿版相同的两次测试修补，不含产品修复）
+- 第一版候选 `275aba2` 已被独立验收否决：测试套件编译失败，见第 0 节。第二版 `ee6718e`/`5ff349e` 编译通过，但 4 个竞争测试的挂点没有命中，见第 0b 节。
+- 任务状态：PARTIAL。两次独立验收都没有通过。“Stop 后拒绝新调用”已由红绿 PSL-05 支持；“Stop 期间在途调用不被释放”还没有被真正验证（第二次验收中挂点未命中），第三版测试修补还没有运行。
 - **发布状态：NO-GO**。任务完成、测试通过、允许发布是三个不同结论；本轮只有第一个。
 - **没有任何 Delphi 代码被编译或运行。** 本环境是 Linux，没有 Delphi、Windows、PowerShell、FastMM4。
 
@@ -15,11 +15,23 @@
 
 原因：不带括号的 `Gate.Hook` 被编译器当成方法指针，而不是调用它取得方法引用。本仓库的启发式静态检查没有发现这类类型错误，它不能代替编译。
 
-处理（`ee6718e`，只改测试）：先调用 `Gate.Hook()`，把结果存进 `TAcpRawMessageEvent` 类型的变量再传入。同一修补以 cherry-pick 放到红分支 `duet/lifecycle-stability-red`（`5ff349e`），红绿两侧的 `Tests/` 与 `AcpTestSuite.dpr` 完全相同（`git diff 5ff349e ee6718e -- Tests AcpTestSuite.dpr` 为空），产品代码只差 `ACP/Acp.Session.pas`。修补后仍未编译，需要重新验收。
+处理（`ee6718e`，只改测试）：先调用 `Gate.Hook()`，把结果存进 `TAcpRawMessageEvent` 类型的变量再传入。同一修补以 cherry-pick 放到红分支 `duet/lifecycle-stability-red`（`5ff349e`），红绿两侧的 `Tests/` 与 `AcpTestSuite.dpr` 完全相同（`git diff 5ff349e ee6718e -- Tests AcpTestSuite.dpr` 为空），产品代码只差 `ACP/Acp.Session.pas`。这一版在第二次验收中编译通过（见 0b 节）。
 
 验收中保留的两点（仍未解决，见 DECISIONS D1、D2）：
 - 在回调里调用 Stop、读/写线程 join 超时后仍释放 peer，这两个风险没有修复。
 - D2 中“保留 peer 避免 UAF”不能直接认定安全：被孤立的线程还会用到 Agent、logger、会话对象和用户回调，只保留 peer 不够；多次超时还会累计泄漏。
+
+## 0b. 第二次独立验收（所有者在 Windows 上执行，提交 ee6718e / 5ff349e）
+
+结论：**编译通过，定向验收不通过，NO-GO**。以下结果来自所有者的消息，原始报告在所有者本机，本环境读不到。
+
+- 红、绿两侧在 Win64 Debug、Win64 FullDebug、Win32 Debug 下合计 24 次构建全部成功，E2010 已消除。
+- 绿版每个配置 16 个定向测试通过 12 个。失败的是 PSL-01、PSL-02、PSL-03、PSL-06，原因都是挂点没有命中。
+- 根因（所有者确认）：Delphi 的 `TJSONObject.ToJSON` 把 `/` 写成 `\/`，测试却按未转义的字符串 `"method":"session/prompt"` 匹配原始行。这 4 个测试因此根本没有制造出在途竞争，它们的失败（红绿两侧都一样）不能算作对修复的验证。
+- 红版 PSL-05 复现了 `EAccessViolation`，绿版在三个配置下都通过：这支持修复中“Stop 后拒绝新调用”这一部分。
+- FullDebug 没有 FastMM 日志，运行结束后没有剩余进程。
+
+处理（`bde12b9`，只改测试）：挂点改为解析每一行 JSON，比较 `method` 成员；新增 PSL-09 作为匹配器的对照（转义与不转义的 `/`、只在负载中提到方法名的应答、非 JSON 行、当前编译器 `ToJSON` 的实际输出）。同一修补以 cherry-pick 放到红分支（`728368a`），两侧 `Tests/` 与 `AcpTestSuite.dpr` 完全相同。修补后还没有在 Windows 上运行，“Stop 期间在途调用不被释放”这部分修复仍未得到验证。
 
 ## 1. 结果
 
@@ -53,7 +65,7 @@
 
 ## 4. 验证结果
 
-本环境实际执行（`evidence/linux/commands.json`，输入提交 ee6718e，工作树干净，13 条命令退出码全为 0）：工具包 Python 自检及变异测试、FakeAgent 数据一致性、比较工具自检及变异测试、生命周期交错模型（1–3 个调用方：修复前出现释放后使用和 nil 解引用，修复后无违例，两个故意改坏的修复被识别）、Delphi 启发式静态检查（Win64/Win32 Debug 0 错误，**不是编译**）、`git diff --check`。
+本环境实际执行（`evidence/linux/commands.json`，输入提交 bde12b9，工作树干净，13 条命令退出码全为 0）：工具包 Python 自检及变异测试、FakeAgent 数据一致性、比较工具自检及变异测试、生命周期交错模型（1–3 个调用方：修复前出现释放后使用和 nil 解引用，修复后无违例，两个故意改坏的修复被识别）、Delphi 启发式静态检查（Win64/Win32 Debug 0 错误，**不是编译**）、`git diff --check`。
 
 未执行（NOT_RUN）：所有 Delphi 编译；所有 Win32/Win64 测试；FullDebug/FastMM；句柄与线程资源测量；压力测试；Release（BLOCKED）；Delphi 11.3；符号链接场景；真实后端。每个格子见 `TEST_MATRIX.md`。
 
@@ -75,8 +87,8 @@
 
 ## 7. 给 Codex 的验收入口
 
-1. 看提交：`git log --oneline 29fa796..duet/lifecycle-stability`。代码与工具提交是 `5624405`、`0911be3`、`4819cdc`、`2decb27`（红测试）、`a5c8303`（修复）、`275aba2`、`ee6718e`（测试编译修补）；其余只有文档。红版本是 `duet/lifecycle-stability-red` 的 `5ff349e`。
+1. 看提交：`git log --oneline 29fa796..duet/lifecycle-stability`。代码与工具提交是 `5624405`、`0911be3`、`4819cdc`、`2decb27`（红测试）、`a5c8303`（修复）、`275aba2`、`ee6718e`（测试编译修补）、`bde12b9`（挂点改为解析 method）；其余只有文档。红版本是 `duet/lifecycle-stability-red` 的 `728368a`。
 2. 在 Linux 上复跑 `REPRODUCE.md` A 节，与 `evidence/linux/commands.json` 对照。
 3. 审查 `ACP/Acp.Session.pas` 中 `AcquirePeer`、`ReleasePeer`、`Stop`、`Prompt`、`Cancel`、`SetConfigOption`、`NewSession` 的改动，对照 `ROOT_CAUSE.md` 第 3 节的交错序列和 `tools/model/peer_lifetime.py`。
-4. 在 Windows 上按 `REPRODUCE.md` B–D 节执行：红（5ff349e）必须失败且失败消息归因到目标缺陷，绿（候选）必须通过，回归比较 verdict 不得为 REGRESSION。
+4. 在 Windows 上按 `REPRODUCE.md` B–D 节执行：红（728368a）必须失败且失败消息归因到目标缺陷，绿（候选）必须通过，回归比较 verdict 不得为 REGRESSION。
 5. 需要所有者决定的事项在 `DECISIONS.md`。

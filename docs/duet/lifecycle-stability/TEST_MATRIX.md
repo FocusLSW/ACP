@@ -2,14 +2,15 @@
 
 状态值：PASS、FAIL、SKIP、NOT_RUN、BLOCKED。只有实际执行并保存了证据的格子才能写 PASS 或 FAIL。
 
-- 候选代码提交（绿）：`ee6718e9173de0ad931e79e881b9b8562334e5a7`（最后一个改动代码、测试或工具的提交；之后的提交只加文档和证据）。
-- 红版本：`duet/lifecycle-stability-red` 的 `5ff349e19e00444de10e02509b506451b676b423`（`2decb27` + 同一测试编译修补，不含产品修复）。产品修复：`a5c8303`。
-- 第一版候选 `275aba2`：所有者独立验收时 `AcpTestSuite` 在 Win64 Debug、Win64 FullDebug、Win32 Debug 下都编译失败（E2010，`Tests/Acp.Tests.PromptStop.pas` 两处）。三个辅助程序编译成功。下表的“编译”行记录这次结果；修补后的版本仍未编译。
+- 候选代码提交（绿）：`bde12b96c9d57edb09b9259cdaa52919d4f69319`（最后一个改动代码、测试或工具的提交；之后的提交只加文档和证据）。
+- 红版本：`duet/lifecycle-stability-red` 的 `728368aa4ba511b6b854cb4a46b74d1060393ad5`（`2decb27` + 与绿版相同的两次测试修补，不含产品修复）。产品修复：`a5c8303`。
+- 第一版候选 `275aba2`：所有者独立验收时 `AcpTestSuite` 在 Win64 Debug、Win64 FullDebug、Win32 Debug 下都编译失败（E2010，`Tests/Acp.Tests.PromptStop.pas` 两处）。三个辅助程序编译成功。下表的“编译”行记录这次结果。
+- 第二版 `ee6718e`（绿）/ `5ff349e`（红）：所有者第二次验收，结果见下表；PSL-01/02/03/06 的挂点因 `/` 被写成 `\/` 而没有命中。第三版 `bde12b9` / `728368a` 还没有运行。
 - 基点：输入分支 HEAD `29fa7960c92b69bb3282280b8108c6dab4c3eea8`；集成基点 `29c24b8`。
 
 ## 1. 本环境实际执行的检查（Linux，无 Delphi，无 Windows）
 
-证据：`evidence/linux/commands.json`（每条命令的 argv、开始结束时间、耗时、退出码、是否超时、日志文件、输入提交 ee6718e、工作树干净）。
+证据：`evidence/linux/commands.json`（每条命令的 argv、开始结束时间、耗时、退出码、是否超时、日志文件、输入提交 bde12b9、工作树干净）。
 
 | 检查 | 结果 | 说明 |
 |---|---|---|
@@ -30,9 +31,14 @@
 | 层次 | Win64 Debug | Win64 FullDebug | Win32 Debug | Release |
 |---|---|---|---|---|
 | 编译 275aba2（第一版，所有者执行） | FAIL（E2010） | FAIL（E2010） | FAIL（E2010） | BLOCKED |
-| 编译 ee6718e / 5ff349e（修补后） | NOT_RUN | NOT_RUN | NOT_RUN | BLOCKED（工具包无 Release 配置，见 DECISIONS D7） |
-| 定向红：5ff349e 上 PSL-01/02/03/05/06 各 3 次 | NOT_RUN | NOT_RUN | NOT_RUN | BLOCKED |
-| 定向绿：候选提交上 PSL-01..08、WQ-01..08 各 3 次 | NOT_RUN | NOT_RUN | NOT_RUN | BLOCKED |
+| 编译 ee6718e / 5ff349e（所有者执行，红绿合计 24 次构建） | PASS | PASS | PASS | BLOCKED（工具包无 Release 配置，见 DECISIONS D7） |
+| 定向红 5ff349e：PSL-05 | FAIL（EAccessViolation，有效红） | FAIL（同左） | FAIL（同左） | BLOCKED |
+| 定向红 5ff349e：PSL-01/02/03/06 | 无效（挂点未命中） | 无效 | 无效 | BLOCKED |
+| 定向绿 ee6718e：16 个目标测试 | 12/16；PSL-01/02/03/06 FAIL（挂点未命中，无效） | 12/16，同左 | 12/16，同左 | BLOCKED |
+| FullDebug FastMM 日志（ee6718e / 5ff349e） | 不适用 | 无日志 | 不适用 | BLOCKED |
+| 编译 bde12b9 / 728368a（第三版） | NOT_RUN | NOT_RUN | NOT_RUN | BLOCKED |
+| 定向红：728368a 上 PSL-01/02/03/05/06 各 3 次，PSL-09 | NOT_RUN | NOT_RUN | NOT_RUN | BLOCKED |
+| 定向绿：bde12b9 上 PSL-01..09、WQ-01..08 各 3 次 | NOT_RUN | NOT_RUN | NOT_RUN | BLOCKED |
 | 已有回归：default、pending-fix（含 WQ、LFS-01..13、SCL-01..09） | NOT_RUN | NOT_RUN | NOT_RUN | BLOCKED |
 | 基点对候选逐项比较（`compare_runs.py`） | NOT_RUN | NOT_RUN | NOT_RUN | BLOCKED |
 | 竞争压力：PSL-10（3 种受控情况各 200 轮）、PSL-11（200 轮有界随机） | NOT_RUN | NOT_RUN | NOT_RUN | BLOCKED |
@@ -45,7 +51,7 @@
 
 ## 3. 每个新测试在红、绿提交上的预期（阅读代码得出，未运行）
 
-| 测试 | 集合 | 5ff349e（无修复）预期 | 候选提交预期 | 归因 |
+| 测试 | 集合 | 728368a（无修复）预期 | 候选提交预期 | 归因 |
 |---|---|---|---|---|
 | WQ-01..06 | default | PASS | PASS | 只增加了“闸门未超时”断言 |
 | WQ-07 | default | PASS | PASS | 新的同步用例，不依赖本轮修复 |
@@ -58,6 +64,7 @@
 | PSL-06 | default | FAIL：同 PSL-01 | PASS | 目标缺陷 |
 | PSL-07 | default | PASS（回归保护） | PASS | 合法情况 4 |
 | PSL-08 | default | PASS（回归保护） | PASS | 多 agent 隔离 |
+| PSL-09 | default | PASS | PASS | 挂点匹配器的对照 |
 | PSL-10 | stress | FAIL（情况 2 或 3 的第一轮） | PASS | 目标缺陷 |
 | PSL-11 | stress | FAIL（预计 Stop 后的 Prompt 遇到 AV） | PASS | 目标缺陷 |
 | PSL-12 | stress | 不确定（旧代码在 Stop 后无调用时不触发缺陷） | PASS，阈值未校准 | 资源基线 |

@@ -57,5 +57,5 @@ WARN ACP/Acp.Session.pas:1159 [V] inline 'var' declaration (Delphi 10.3+; projec
 WARN ACP/Acp.Session.pas:1162 [V] inline 'var' declaration (Delphi 10.3+; project rule prefers classic var sections)
 WARN ACP/Acp.Session.pas:1165 [V] inline 'var' declaration (Delphi 10.3+; project rule prefers classic var sections)
 WARN Tests/Acp.MemoryTransport.pas:164 [V] inline 'var' declaration (Delphi 10.3+; project rule prefers classic var sections)
-WARN Tests/Acp.Tests.PromptStop.pas:1063 [V] inline 'var' declaration (Delphi 10.3+; project rule prefers classic var sections)
+WARN Tests/Acp.Tests.PromptStop.pas:1109 [V] inline 'var' declaration (Delphi 10.3+; project rule prefers classic var sections)
 --- 41 files, 0 errors, 60 warnings (defines: CONDITIONALEXPRESSIONS,CPUX86,DEBUG,MSWINDOWS,UNICODE,WIN32)

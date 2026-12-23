@@ -2,7 +2,7 @@
  "schema": "acp-duet-task-status/1",
  "task": "lifecycle-stability (DUET_NEXT_TASK.md)",
  "task_status": "PARTIAL",
- "task_status_basis": "First candidate 275aba2 failed independent acceptance: AcpTestSuite did not compile (E2010 in Tests/Acp.Tests.PromptStop.pas, Win64 Debug, Win64 FullDebug, Win32 Debug; reported by the owner). Test-only fix ee6718e (green) and the same fix on the red branch (5ff349e). Not compiled in this environment, so the fix is still unverified. Callback Stop (D1) and join-timeout release (D2) remain open.",
+ "task_status_basis": "Two independent acceptances failed. 275aba2: AcpTestSuite did not compile (E2010). ee6718e/5ff349e: all 24 builds compiled; green passed 12/16 targeted tests per configuration; PSL-01/02/03/06 failed because the hold gate never fired (ToJSON writes \"/\" as \"\\/\"), so the in-flight race was not exercised; red PSL-05 reproduced EAccessViolation and green PSL-05 passed in all three configurations; FullDebug wrote no FastMM log; no leftover processes (owner reports). Test-only fix bde12b9 (green) / 728368a (red) parses the method member; not run yet. D1 and D2 remain open.",
  "release_status": "NO-GO",
  "release_status_note": "Unchanged. Only independent acceptance and an owner decision can change it.",
  "input": {
@@ -14,8 +14,8 @@
  },
  "output": {
   "branch": "duet/lifecycle-stability",
-  "candidate_code_commit": "ee6718e9173de0ad931e79e881b9b8562334e5a7",
-  "red_commit": "5ff349e19e00444de10e02509b506451b676b423",
+  "candidate_code_commit": "bde12b96c9d57edb09b9259cdaa52919d4f69319",
+  "red_commit": "728368aa4ba511b6b854cb4a46b74d1060393ad5",
   "fix_commit": "a5c8303",
   "commits": [
    {
@@ -52,14 +52,26 @@
     "sha": "ee6718e",
     "kind": "test",
     "summary": "call THoldGate.Hook explicitly (E2010); same change cherry-picked to red as 5ff349e"
+   },
+   {
+    "sha": "bde12b9",
+    "kind": "test",
+    "summary": "hold gate matches the parsed JSON method member; PSL-09 matcher control; same change on red as 728368a"
    }
   ],
   "after_candidate": "documentation and evidence commits only",
   "red_branch": "duet/lifecycle-stability-red",
-  "superseded_candidate": {
-   "sha": "275aba2f6f9ac94ddcaa36b95d22e79b7004a2c6",
-   "result": "FAIL: AcpTestSuite compile error E2010 (owner run, all three configurations)"
-  }
+  "superseded_candidates": [
+   {
+    "sha": "275aba2f6f9ac94ddcaa36b95d22e79b7004a2c6",
+    "result": "FAIL: AcpTestSuite compile error E2010 (owner run, all three configurations)"
+   },
+   {
+    "sha": "ee6718e9173de0ad931e79e881b9b8562334e5a7",
+    "red": "5ff349e19e00444de10e02509b506451b676b423",
+    "result": "compiled (24 builds); green 12/16; PSL-01/02/03/06 hook never fired; PSL-05 red AV / green PASS; no FastMM log"
+   }
+  ]
  },
  "environment": {
   "os": "Linux x86_64 (cloud container)",
@@ -88,7 +100,7 @@
    "id": "linux-checks",
    "status": "PASS",
    "evidence": "evidence/linux/commands.json",
-   "input_commit": "ee6718e9173de0ad931e79e881b9b8562334e5a7",
+   "input_commit": "bde12b96c9d57edb09b9259cdaa52919d4f69319",
    "note": "13 commands, all exit code 0; none compiles or runs Delphi code"
   },
   {
@@ -101,6 +113,35 @@
    ],
    "detail": "E2010 at Tests/Acp.Tests.PromptStop.pas lines 455 and 810 (TRig.Create(Gate.Hook)); three helper programs compiled",
    "evidence": "owner report on the owner machine (not in this repository)"
+  },
+  {
+   "id": "compile-ee6718e-5ff349e-owner-run",
+   "status": "PASS",
+   "configs": [
+    "Win64/Debug",
+    "Win64/FullDebug",
+    "Win32/Debug"
+   ],
+   "detail": "24 builds, red and green",
+   "evidence": "owner report on the owner machine"
+  },
+  {
+   "id": "green-ee6718e-targeted",
+   "status": "FAIL",
+   "detail": "12/16 per configuration; PSL-01/02/03/06 failed because the hold gate did not match (invalid as evidence)",
+   "evidence": "owner report"
+  },
+  {
+   "id": "red-5ff349e-PSL-05",
+   "status": "FAIL (expected red)",
+   "detail": "EAccessViolation reproduced; green PSL-05 PASS in all three configurations",
+   "evidence": "owner report"
+  },
+  {
+   "id": "fulldebug-fastmm-ee6718e",
+   "status": "PASS",
+   "detail": "no FastMM event log, no leftover processes",
+   "evidence": "owner report"
   },
   {
    "id": "compile-win64-debug",
@@ -120,11 +161,11 @@
    "reason": "validation kit has no Release configuration (DECISIONS D7)"
   },
   {
-   "id": "red-5ff349e-PSL-01-02-03-05-06-x3",
+   "id": "red-728368a-PSL-01-02-03-05-06-x3",
    "status": "NOT_RUN"
   },
   {
-   "id": "green-candidate-PSL-01..08-WQ-01..08-x3",
+   "id": "green-bde12b9-PSL-01..09-WQ-01..08-x3",
    "status": "NOT_RUN"
   },
   {
