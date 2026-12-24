@@ -186,6 +186,7 @@ type
     procedure ReleaseSessionObject(Session: TAcpSession);
     procedure HandlePermissionRequest(const Id: TAcpRpcId; const Params: TJSONObject; out Result: TJSONObject);
     procedure SetState(Value: TAcpAgentState);
+    function OnOwnIOThread: Boolean;
     function ResolveWorkspaceRoot: string;
     function ResolveAuditLogPath: string;
   public
@@ -684,11 +685,10 @@ var
   StillRunning: Boolean;
 begin
   { Checked before anything is torn down: an exception from here leaves the
-    agent whole and running. FStoppingPeer: another thread is inside Stop. }
+    agent whole and running. }
   FSessionsLock.Enter;
   try
-    if (Assigned(FPeer) and FPeer.IsCurrentThreadIOThread) or
-       (Assigned(FStoppingPeer) and FStoppingPeer.IsCurrentThreadIOThread) then
+    if OnOwnIOThread then
       raise EAcpError.Create(
         'TAcpAgent cannot be freed from a callback on its own reader thread');
   finally
@@ -755,6 +755,18 @@ begin
   FSessionsLock.Free;
   FInitializeResult.Free;
   FreeAndNil(FAuditLog);
+end;
+
+{ Call under FSessionsLock. True on a reader or writer thread that a Stop which
+  has not finished still has to deal with: the peer may be the agent's, taken
+  by Stop, or already given up on (FRetiredPeer). Once Stop has finished, a
+  given-up thread may call Free: the agent is then kept until it has ended. }
+function TAcpAgent.OnOwnIOThread: Boolean;
+begin
+  Result := (Assigned(FPeer) and FPeer.IsCurrentThreadIOThread) or
+    (Assigned(FStoppingPeer) and FStoppingPeer.IsCurrentThreadIOThread) or
+    ((FState <> aasStopped) and Assigned(FRetiredPeer) and
+     FRetiredPeer.IsCurrentThreadIOThread);
 end;
 
 procedure TAcpAgent.SetState(Value: TAcpAgentState);
@@ -956,8 +968,7 @@ begin
     if FStopClaimed then
       Exit;
     { Before anything changes: a refused Stop leaves the agent running. }
-    if (Assigned(FPeer) and FPeer.IsCurrentThreadIOThread) or
-       (Assigned(FStoppingPeer) and FStoppingPeer.IsCurrentThreadIOThread) then
+    if OnOwnIOThread then
       raise EAcpError.Create('TAcpAgent.Stop cannot be called from a callback ' +
         'on the agent''s own reader thread');
     FStopClaimed := True;
