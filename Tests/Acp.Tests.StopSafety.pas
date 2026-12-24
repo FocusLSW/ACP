@@ -30,6 +30,7 @@ unit Acp.Tests.StopSafety;
                 and the CreateProcess of the first one.
     STP-20      Free from a callback while another thread is inside Stop.
     STP-21      A logger raises inside Stop; a second Stop finishes the job.
+    STP-22      The same once Stop has given the reader thread up.
     STP-19      The stderr reader ends between Stop's give-up and
                 the hand-over of the thread.
 
@@ -1755,6 +1756,86 @@ begin
   StopAfterLoggerFailure('JSON-RPC peer stopped');
 end;
 
+{ STP-22: the same refusal after Stop has given the reader thread up and is
+  still running. The logger holds Stop at that point until the callback has
+  tried to free the agent, so the order does not depend on timing. }
+procedure Test_Stp22_FreeFromCallbackAfterGiveUp;
+var
+  Rec: ITestLogRecorder;
+  Hook: IAcpLogger;
+  Agent: TAcpAgent;
+  Session: TAcpSession;
+  Destroyed, Entered, GaveUp, Done: TEvent;
+  Callback: TAcpEventCallback;
+  Prompt, Stopper: TCall;
+  Action: TProc;
+  Outcome: string;
+  Armed: Integer;
+begin
+  Rec := NewTestLogRecorder;
+  Destroyed := TEvent.Create(nil, True, False, '');
+  Entered := TEvent.Create(nil, True, False, '');
+  GaveUp := TEvent.Create(nil, True, False, '');
+  Done := TEvent.Create(nil, True, False, '');
+  Outcome := 'not called';
+  Armed := 1;
+  Rec.ExpectError(ABANDON_LOG);
+  Action := procedure
+    begin
+      GaveUp.SetEvent;
+      Done.WaitFor(10000);
+    end;
+  Hook := THookLogger.Create(Rec, 'did not exit; the agent', Action, Destroyed);
+  Agent := TAcpAgent.Create(RealConfig('normal'), Hook);
+  Agent.Start;
+  Session := Agent.NewSession(TestTempDir);
+  Callback :=
+    procedure(const Event: TAcpEvent)
+    begin
+      if TInterlocked.Exchange(Armed, 0) <> 1 then
+        Exit;
+      Entered.SetEvent;
+      GaveUp.WaitFor(30000);
+      try
+        Agent.Free;
+        Outcome := 'Free returned';
+      except
+        on E: Exception do
+          Outcome := E.ClassName;
+      end;
+      Done.SetEvent;
+    end;
+  Session.OnEvent := Callback;
+  Prompt := TCall.Create(procedure begin Session.Prompt('hello', 60000).Free; end);
+  Check(Entered.WaitFor(10000) = wrSignaled, 'the reader thread is in OnEvent');
+  Stopper := TCall.Create(procedure begin Agent.Stop; end);
+  Check(Done.WaitFor(40000) = wrSignaled, 'the callback finished');
+  { A failure from here on leaves everything alone: this test runs in its own
+    process. }
+  CheckEquals('EAcpError', Outcome, 'Free from the callback is refused');
+  Check(Stopper.Joined(30000), 'Stop returns');
+  CheckEquals('', Stopper.Outcome, 'Stop does not raise');
+  Check(Prompt.Joined(10000), 'the waiting Prompt returns');
+  Stopper.Free;
+  Prompt.Free;
+  Agent.Free;
+  Callback := nil;
+  Hook := nil;
+  Action := nil;
+  { The agent is kept until its reader thread has ended; a later Free of any
+    agent reclaims it, and with it the logger. }
+  Check(WaitUntil(
+    function: Boolean
+    begin
+      TAcpAgent.Create.Free;
+      Result := Destroyed.WaitFor(0) = wrSignaled;
+    end, RECLAIM_BOUND_MS), 'the agent is reclaimed once the thread has ended');
+  Done.Free;
+  GaveUp.Free;
+  Entered.Free;
+  Destroyed.Free;
+end;
+
 procedure Test_Stp19_GiveUpRacesThreadEnd;
 begin
   RunGiveUpOnStderrReader(True);
@@ -1803,5 +1884,7 @@ initialization
     SUITE_DEFAULT, Test_Stp20_FreeFromCallbackDuringStop);
   RegisterIsolatedTest('STP-21', 'Stop can be retried after a logger failed in it',
     SUITE_DEFAULT, Test_Stp21_StopCanBeRetried);
+  RegisterIsolatedTest('STP-22', 'Free from a callback after Stop gave the reader up',
+    SUITE_DEFAULT, Test_Stp22_FreeFromCallbackAfterGiveUp);
 
 end.
