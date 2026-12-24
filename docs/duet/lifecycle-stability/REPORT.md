@@ -6,12 +6,12 @@
 
 ## 最新状态（2026-12-23）
 
-- 绿 `duet/lifecycle-stability`：代码与测试 `ddbba75b817cedc48889315c93cfed4756962011`（之后只改文档）。
-- 红 `duet/lifecycle-stability-red`：`87d6e2b738255e94916c6e52348e51a745cd2dab`。
-- 本轮修复：多 agent 时子进程继承了别人的管道；放弃 stderr 读线程时的对象泄漏。
-- 绿定向 180/180、压力 12/12；全量比较仍为 REGRESSION，阻塞项只有 T22、T23。
-- **独立复核只覆盖到 `58b9e83`**；`4b9f09d` 及之后的改动只有执行者自测。
-- 细节、`Stop` 耗时上限和未测项见 TEST_MATRIX.md 第 7 至 9 节。
+- 绿 `duet/lifecycle-stability`：代码与测试 `dd20bb5283e539d11752a250dc2e7b89033033fe`（之后只改文档）。
+- 红 `duet/lifecycle-stability-red`：`7f257eaa8dcca39edbadc4717a8f1ffc0eb0432b`。
+- 本轮修复：`Stop` 进行中从回调 `Free` 未被拒绝；`Stop` 中途抛异常后无法重试。
+- 绿定向 198/198、压力 12/12；全量比较仍为 REGRESSION，阻塞项只有 T22、T23。
+- **独立复核覆盖到 `ddbba75`**（见 VERIFICATION_HANDOFF.md 第 2 节末尾）；之后的两个修复只有执行者自测。
+- 细节、`Stop` 耗时上限和未测项见 TEST_MATRIX.md 第 7 至 10 节。
 
 以下各节是 `e433300` 时期的记录，保留为历史。
 

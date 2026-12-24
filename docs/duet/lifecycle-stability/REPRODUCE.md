@@ -18,15 +18,15 @@ echo $?
 
 ## B. Windows：编译与定向红绿
 
-当前绿代码 e433300，红0fbaa53；三配置执行结果已记录在REPORT.md。以下为复跑入口，不代表重新执行。先在两侧运行PSL-09和STP-05对照，再运行目标失败项。
+当前绿代码 `dd20bb5283e539d11752a250dc2e7b89033033fe`，红 `7f257eaa8dcca39edbadc4717a8f1ffc0eb0432b`；结果见 TEST_MATRIX.md 第 10 节。以下为复跑入口，不代表重新执行。先在两侧运行 PSL-09 和 STP-05 对照，再运行目标失败项。
 
-红版本用分支 `duet/lifecycle-stability-red` 的 `0fbaa537358e5d8db87133e55df5a622afa0d314`：它是 `2decb27`（新测试、无产品修复）加上与绿版本完全相同的全部测试修补（E2010 编译修补、挂点解析 method、WQ-09/10、PSL-11 的预期错误声明），不含任何产品修复。不要再用 `2decb27`、`5ff349e`、`728368a` 做红：它们的测试与绿版不同。红绿两侧的测试完全相同，可用 `git diff 0fbaa53 e433300 -- Tests AcpTestSuite.dpr` 确认输出为空。
+红版本用分支 `duet/lifecycle-stability-red` 的上述提交：测试与绿版完全相同，不含任何产品修复。可用 `git diff 7f257ea dd20bb5 -- Tests AcpTestSuite.dpr` 确认输出为空。
 （需要 Delphi 12 命令行编译器；FullDebug 还需要 FastMM4）
 
 每个配置分别做。下面以 Win64 Debug 为例；FullDebug 加 `-Configuration FullDebug -FastMM4Dir <FastMM4 目录>`；Win32 加 `-Platform Win32`。
 
 ```bat
-git clone https://github.com/FocusLSW/ACP acp-red && cd acp-red && git checkout 0fbaa537358e5d8db87133e55df5a622afa0d314
+git clone https://github.com/FocusLSW/ACP acp-red && cd acp-red && git checkout 7f257eaa8dcca39edbadc4717a8f1ffc0eb0432b
 python -I tools\regress\hash_inputs.py --repo . --phase pre --out C:\acpval\red-manifest-source.json
 tools\windows\validate.cmd -Suites default -OutDir C:\acpval\red-win64-debug
 python -I tools\regress\hash_inputs.py --repo . --phase pre --bin C:\acpval\red-win64-debug\bin --out C:\acpval\red-manifest-pre.json
@@ -43,9 +43,9 @@ python -I tools\regress\hash_inputs.py --repo . --phase post --bin C:\acpval\red
 - 若红失败的原因是编译错误、找不到测试数据或测试自身超时，这次红无效。
 - `red-manifest-pre.json` 与 `red-manifest-post.json` 中 `binaries` 的 SHA-256 必须一致，否则这次运行用的不是事前记录的字节。
 
-当前版本：红 `87d6e2b738255e94916c6e52348e51a745cd2dab`，绿 `ddbba75b817cedc48889315c93cfed4756962011`（或之后只含文档的提交）。红目标另加 `STP-09 STP-10 STP-11 STP-12 STP-15 STP-16 STP-17 STP-18 STP-19`（STP-13、STP-14 红绿都通过）。上面列出的文本预期只覆盖较早的用例，其余见 TEST_MATRIX.md 第 7 至 9 节。
+当前版本：红 `7f257eaa8dcca39edbadc4717a8f1ffc0eb0432b`，绿 `dd20bb5283e539d11752a250dc2e7b89033033fe`（或之后只含文档的提交）。红目标另加 `STP-09 STP-10 STP-11 STP-12 STP-15 STP-16 STP-17 STP-18 STP-19 STP-20 STP-21`（STP-13、STP-14 红绿都通过）。上面列出的文本预期只覆盖较早的用例，其余见 TEST_MATRIX.md 第 7 至 10 节。
 
-绿：同样的步骤，提交换成上述绿提交，目标测试换成 `PSL-01 PSL-02 PSL-03 PSL-04 PSL-05 PSL-06 PSL-07 PSL-08 PSL-09 WQ-01 WQ-02 WQ-03 WQ-04 WQ-05 WQ-06 WQ-07 WQ-08 WQ-09 WQ-10 STP-01 STP-02 STP-03 STP-04 STP-05 STP-06 STP-07 STP-08 STP-09 STP-10 STP-11 STP-12 STP-13 STP-14 STP-15 STP-16 STP-17 STP-18 STP-19`，预期全部 PASS。
+绿：同样的步骤，提交换成上述绿提交，目标测试换成 `PSL-01 PSL-02 PSL-03 PSL-04 PSL-05 PSL-06 PSL-07 PSL-08 PSL-09 WQ-01 WQ-02 WQ-03 WQ-04 WQ-05 WQ-06 WQ-07 WQ-08 WQ-09 WQ-10 STP-01 STP-02 STP-03 STP-04 STP-05 STP-06 STP-07 STP-08 STP-09 STP-10 STP-11 STP-12 STP-13 STP-14 STP-15 STP-16 STP-17 STP-18 STP-19 STP-20 STP-21`，预期全部 PASS。
 
 ## C. Windows：完整回归与逐项比较
 
@@ -54,9 +54,9 @@ rem 基点：输入分支 HEAD
 git -C <base-clone> checkout 29fa7960c92b69bb3282280b8108c6dab4c3eea8
 <base-clone>\tools\windows\validate.cmd -OutDir C:\acpval\base-win64-debug
 rem 候选
-git -C <cand-clone> checkout ddbba75b817cedc48889315c93cfed4756962011
+git -C <cand-clone> checkout dd20bb5283e539d11752a250dc2e7b89033033fe
 <cand-clone>\tools\windows\validate.cmd -OutDir C:\acpval\cand-win64-debug
-python -I <cand-clone>\tools\regress\compare_runs.py --baseline C:\acpval\base-win64-debug --candidate C:\acpval\cand-win64-debug --known <cand-clone>\tools\regress\known-failures.json --base-commit 29fa7960c92b69bb3282280b8108c6dab4c3eea8 --candidate-commit ddbba75b817cedc48889315c93cfed4756962011 --json-out C:\acpval\cmp-win64-debug.json
+python -I <cand-clone>\tools\regress\compare_runs.py --baseline C:\acpval\base-win64-debug --candidate C:\acpval\cand-win64-debug --known <cand-clone>\tools\regress\known-failures.json --base-commit 29fa7960c92b69bb3282280b8108c6dab4c3eea8 --candidate-commit dd20bb5283e539d11752a250dc2e7b89033033fe --json-out C:\acpval\cmp-win64-debug.json
 echo %ERRORLEVEL%
 ```
 

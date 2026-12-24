@@ -2,16 +2,16 @@
 
 供另一个 agent 独立复核。本文可单独阅读。**发布结论：NO-GO；全量基线比较：REGRESSION。**
 
-标记：**[自测]** 仅执行者运行过；**[已独立复核]** Codex 另行重建或核对过（见 REPORT.md，只覆盖到 `58b9e83`）。
+标记：**[自测]** 仅执行者运行过；**[已独立复核]** Codex 另行重建或核对过（REPORT.md 记录的覆盖到 `58b9e83`；第二次复核见第 2 节末尾，覆盖到 `ddbba75`）。
 
 ## 1. 版本
 
 | 项 | 提交 |
 |---|---|
 | 基点 | `29fa7960c92b69bb3282280b8108c6dab4c3eea8` |
-| 绿分支 `duet/lifecycle-stability`，本轮测试 | `ddbba75b817cedc48889315c93cfed4756962011`（之后只改文档） |
-| 绿产品代码最后改动 | `ddbba75b817cedc48889315c93cfed4756962011` |
-| 红分支 `duet/lifecycle-stability-red` | `87d6e2b738255e94916c6e52348e51a745cd2dab` |
+| 绿分支 `duet/lifecycle-stability`，本轮测试 | `dd20bb5283e539d11752a250dc2e7b89033033fe`（之后只改文档） |
+| 绿产品代码最后改动 | `dd20bb5283e539d11752a250dc2e7b89033033fe` |
+| 红分支 `duet/lifecycle-stability-red` | `7f257eaa8dcca39edbadc4717a8f1ffc0eb0432b` |
 
 红绿 `Tests/` 与 `AcpTestSuite.dpr` 一致；红版不含任何产品修复。环境：Windows，Delphi 12（dcc32/dcc64）。三配置：Win64 Debug、Win64 FullDebug、Win32 Debug。
 
@@ -47,12 +47,24 @@
 
 ### C7 两个“放弃关闭”分支（本轮，未改产品代码）[自测]
 - STP-15：写线程停在 `SendLine` 内（由日志器挂住，不是让 `CancelIoEx` 本身失败）。绿：`Close` 约 5 s 返回、记 llError、写端保持打开、析构时关闭。
-- STP-16：stderr 读线程被日志器挂住。绿：`Stop` 约 5 s 返回、记警告、线程结束时才关管道（用本进程管道句柄计数观察）。
+- STP-16：stderr 读线程被日志器挂住。绿：`Stop` 约 5 s 返回、记警告、线程结束时才关管道（复制子进程的 stderr 写端句柄，写入是否成功即读端是否仍打开）。
 - 预期与实测一致：绿通过；红失败。红版没有这两个分支，**失败只说明行为不同，不是缺陷证据**。
 
 ### C8 子进程句柄继承与放弃线程时的泄漏（`ddbba75`，`ACP/Acp.Process.pas`）[自测]
 - STP-17..19 的场景、红绿结果和修复方式见 TEST_MATRIX.md 第 9 节。
 - STP-09、STP-12、STP-16 在本轮收紧过。
+
+### C9 独立复核发现的两个问题（`dd20bb5`）[自测]
+- 见 TEST_MATRIX.md 第 10 节（STP-20、STP-21）。当前三配置结果也以第 10 节为准。
+
+### 独立复核结论（针对绿 `ddbba75`、红 `87d6e2b`、基点 `29fa796`）[已独立复核]
+另一个 agent 独立克隆、自行编译后复核。**不覆盖 `dd20bb5` 的两个修复。**
+- C1、C3、C4、C5、C6、C8 确认。C2 确认，但发现 `Stop` 进行中 `Free` 不被拒绝（基点上也存在）。C7 只确认行为：红失败不是缺陷证据。
+- 另一个问题：`Stop` 中途抛异常后无法重试，是本次工作引入的回归。
+- 全量：绿与当时文档一致；红和基点个别格差 1，归因于间歇项 FA2-P01、LFS-13。定向绿 246/246、压力 12/12。比较结论 REGRESSION，阻塞项只有 T22、T23。
+- 红 FullDebug 全量里 STP-08、STP-11 是超时失败，不算有效红；定向放宽到 300 s 后按正确原因失败。
+- STP-18 只覆盖一个交叠方向；STP-19 依赖 1 s 窗口。
+- 未核实：Release 配置、Delphi 11.3、真实后端、soak、T22、DLL 卸载与 finalization、LFS-13 百次重复、Linux 静态检查与模型、更早轮次的历史数字、PSL-12 句柄实测值、`CreateProcess` 失败路径。
 
 ## 3. 当前三配置结果（绿 `ddbba75`，红 `87d6e2b`）[自测]
 
@@ -105,10 +117,15 @@ python -I tools\regress\compare_runs.py --baseline <基点输出> --candidate <�
 | r7/cmp-win32-debug.json | 77f6d84be66dba9e |
 | r7/cmp-win64-debug.json | 0a78d0460864bab4 |
 | r7/cmp-win64-fulldebug.json | 4e333cdaea0f50db |
+| r8/targeted/results.jsonl | 5a37096ec5357475 |
+| r8/stress/results.jsonl | 7470e4ca34d8c12c |
+| r8/cmp-win32-debug.json | 871ac9ffb8eadee1 |
+| r8/cmp-win64-debug.json | a2ba2346927551ba |
+| r8/cmp-win64-fulldebug.json | ac317b270554f910 |
 
 ## 6. 未覆盖或未核实
 
-- `4b9f09d` 及之后的所有改动没有独立复核。
+- `dd20bb5` 的两个修复没有独立复核；`ddbba75` 及之前的复核范围见第 2 节末尾。
 - `TAcpProcess` 的放弃线程泄漏已修（STP-19）；直接使用 `TAcpJsonRpcPeer` 时同类竞争仍在。
 - `SendLine` 记录的写错误码可能被日志器改写（读代码得出，未测）。
 - 单元 finalization 与 DLL 卸载时的回收路径未验证；DLL 卸载时仍有线程在跑可能崩溃（推断）。
