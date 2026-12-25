@@ -1,17 +1,17 @@
-# 复核交接：生命周期与挂死修复（2026-12-23）
+# 复核交接：生命周期与挂死修复（2026-12-24）
 
 供另一个 agent 独立复核。本文可单独阅读。**发布结论：NO-GO；全量基线比较：REGRESSION。**
 
-标记：**[自测]** 仅执行者运行过；**[已独立复核]** Codex 另行重建或核对过（REPORT.md 记录的覆盖到 `58b9e83`；第二次复核见第 2 节末尾，覆盖到 `ddbba75`）。
+标记：**[自测]** 仅执行者运行过；**[已独立复核]** Codex 另行重建或核对过（REPORT.md 记录的覆盖到 `58b9e83`；第二次复核见第 2 节末尾，覆盖到 `ddbba75`；第三次覆盖到 `dd20bb5`）。
 
 ## 1. 版本
 
 | 项 | 提交 |
 |---|---|
 | 基点 | `29fa7960c92b69bb3282280b8108c6dab4c3eea8` |
-| 绿分支 `duet/lifecycle-stability`，本轮测试 | `dd20bb5283e539d11752a250dc2e7b89033033fe`（之后只改文档） |
-| 绿产品代码最后改动 | `dd20bb5283e539d11752a250dc2e7b89033033fe` |
-| 红分支 `duet/lifecycle-stability-red` | `7f257eaa8dcca39edbadc4717a8f1ffc0eb0432b` |
+| 绿分支 `duet/lifecycle-stability`，本轮测试 | `b5b5d3edbd868b00c065dfbf2cdc8a18c7016f3d`（之后只改文档） |
+| 绿产品代码最后改动 | `b5b5d3edbd868b00c065dfbf2cdc8a18c7016f3d` |
+| 红分支 `duet/lifecycle-stability-red` | `c40ec9172efc4075ff7f7347e361abd1f87c3170` |
 
 红绿 `Tests/` 与 `AcpTestSuite.dpr` 一致；红版不含任何产品修复。环境：Windows，Delphi 12（dcc32/dcc64）。三配置：Win64 Debug、Win64 FullDebug、Win32 Debug。
 
@@ -55,10 +55,18 @@
 - STP-09、STP-12、STP-16 在本轮收紧过。
 
 ### C9 独立复核发现的两个问题（`dd20bb5`）[自测]
-- 见 TEST_MATRIX.md 第 10 节（STP-20、STP-21）。当前三配置结果也以第 10 节为准。
+- STP-20、STP-21，见 TEST_MATRIX.md 第 10 节。
+
+### C10 放弃读线程后回调里 Free（`b5b5d3e`）[自测]
+- STP-22，见 TEST_MATRIX.md 第 11 节。当前三配置结果以第 11 节为准。
+
+### 第三次独立复核（针对 `dd20bb5`，基点 `29fa796`）[已独立复核]
+- 重试修复确认。回调 `Free` 修复只部分确认：放弃路径仍会访问违例，已由 C10 处理（C10 本身未复核）。
+- 全量、定向、压力、比较结论与当时文档一致，间歇项造成个别格差 1；未发现相对基点的新回归。
+- 已知限制见 TEST_MATRIX.md 第 11 节末尾。
 
 ### 独立复核结论（针对绿 `ddbba75`、红 `87d6e2b`、基点 `29fa796`）[已独立复核]
-另一个 agent 独立克隆、自行编译后复核。**不覆盖 `dd20bb5` 的两个修复。**
+另一个 agent 独立克隆、自行编译后复核。这一轮不覆盖之后的修复。
 - C1、C3、C4、C5、C6、C8 确认。C2 确认，但发现 `Stop` 进行中 `Free` 不被拒绝（基点上也存在）。C7 只确认行为：红失败不是缺陷证据。
 - 另一个问题：`Stop` 中途抛异常后无法重试，是本次工作引入的回归。
 - 全量：绿与当时文档一致；红和基点个别格差 1，归因于间歇项 FA2-P01、LFS-13。定向绿 246/246、压力 12/12。比较结论 REGRESSION，阻塞项只有 T22、T23。
@@ -66,9 +74,9 @@
 - STP-18 只覆盖一个交叠方向；STP-19 依赖 1 s 窗口。
 - 未核实：Release 配置、Delphi 11.3、真实后端、soak、T22、DLL 卸载与 finalization、LFS-13 百次重复、Linux 静态检查与模型、更早轮次的历史数字、PSL-12 句柄实测值、`CreateProcess` 失败路径。
 
-## 3. 当前三配置结果（绿 `ddbba75`，红 `87d6e2b`）[自测]
+## 3. 历史三配置结果 [自测]
 
-见 TEST_MATRIX.md 第 9 节。下表及其说明是上一轮（绿 `53cbe16`，红 `e4ee3ba`）的历史记录。
+当前结果见 TEST_MATRIX.md 第 11 节。下表及其说明是较早一轮（绿 `53cbe16`，红 `e4ee3ba`）的历史记录。
 
 | 版本 | Win64 Debug | Win64 FullDebug | Win32 Debug |
 |---|---|---|---|
@@ -122,10 +130,16 @@ python -I tools\regress\compare_runs.py --baseline <基点输出> --candidate <�
 | r8/cmp-win32-debug.json | 871ac9ffb8eadee1 |
 | r8/cmp-win64-debug.json | a2ba2346927551ba |
 | r8/cmp-win64-fulldebug.json | ac317b270554f910 |
+| r10/targeted/results.jsonl | eea75263ca591719 |
+| r10/stress/results.jsonl | 489d7aa7ef300040 |
+| r10/cmp-win32-debug.json | eb61db38e9688d76 |
+| r10/cmp-win64-debug.json | eb9bccbe4a7291fd |
+| r10/cmp-win64-fulldebug.json | 83f0020e700e1642 |
 
 ## 6. 未覆盖或未核实
 
-- `dd20bb5` 的两个修复没有独立复核；`ddbba75` 及之前的复核范围见第 2 节末尾。
+- `b5b5d3e`（C10）没有独立复核；之前各次复核范围见第 2 节末尾。
+- 第三次复核未核实：放弃路径里日志器抛异常后的重试、两线程并发重试、注入传输析构中抛异常。
 - `TAcpProcess` 的放弃线程泄漏已修（STP-19）；直接使用 `TAcpJsonRpcPeer` 时同类竞争仍在。
 - `SendLine` 记录的写错误码可能被日志器改写（读代码得出，未测）。
 - 单元 finalization 与 DLL 卸载时的回收路径未验证；DLL 卸载时仍有线程在跑可能崩溃（推断）。
@@ -138,4 +152,4 @@ python -I tools\regress\compare_runs.py --baseline <基点输出> --candidate <�
 1. `Close` 取消循环与 `SendLine` 的交错，以及放弃分支恢复句柄后与析构的关系。
 2. stderr 读线程的两方原子计数释放（`GiveUp` 与 `Execute`），以及句柄列表启动代码。
 3. STP-16 用复制句柄判断读端关闭、STP-18 用日志挂点制造交叠是否可靠。
-4. 在独立环境重跑 STP-09..19 的红绿对照。
+4. 在独立环境重跑 STP-09..22 的红绿对照。

@@ -4,14 +4,14 @@
 
 **复核入口**：[VERIFICATION_HANDOFF.md](VERIFICATION_HANDOFF.md) 汇总各轮结论、复现命令与未核实部分。
 
-## 最新状态（2026-12-23）
+## 最新状态（2026-12-24）
 
-- 绿 `duet/lifecycle-stability`：代码与测试 `dd20bb5283e539d11752a250dc2e7b89033033fe`（之后只改文档）。
-- 红 `duet/lifecycle-stability-red`：`7f257eaa8dcca39edbadc4717a8f1ffc0eb0432b`。
-- 本轮修复：`Stop` 进行中从回调 `Free` 未被拒绝；`Stop` 中途抛异常后无法重试。
-- 绿定向 198/198、压力 12/12；全量比较仍为 REGRESSION，阻塞项只有 T22、T23。
-- **独立复核覆盖到 `ddbba75`**（见 VERIFICATION_HANDOFF.md 第 2 节末尾）；之后的两个修复只有执行者自测。
-- 细节、`Stop` 耗时上限和未测项见 TEST_MATRIX.md 第 7 至 10 节。
+- 绿 `duet/lifecycle-stability`：代码与测试 `b5b5d3edbd868b00c065dfbf2cdc8a18c7016f3d`（之后只改文档）。
+- 红 `duet/lifecycle-stability-red`：`c40ec9172efc4075ff7f7347e361abd1f87c3170`。
+- 本轮修复：`Stop` 放弃读线程后、返回前，回调里 `Free` 未被拒绝，可导致访问违例。
+- 绿定向 207/207、压力 12/12；全量比较仍为 REGRESSION，阻塞项只有 T22、T23。
+- **独立复核覆盖到 `dd20bb5`**（见 VERIFICATION_HANDOFF.md 第 2 节末尾）；之后的这个修复只有执行者自测。
+- 细节、已知限制和未测项见 TEST_MATRIX.md 第 7 至 11 节。
 
 以下各节是 `e433300` 时期的记录，保留为历史。
 
