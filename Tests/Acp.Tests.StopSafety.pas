@@ -31,6 +31,7 @@ unit Acp.Tests.StopSafety;
     STP-20      Free from a callback while another thread is inside Stop.
     STP-21      A logger raises inside Stop; a second Stop finishes the job.
     STP-22      The same once Stop has given the reader thread up.
+    STP-23      The same after Stop reports stopped, before it returns.
     STP-19      The stderr reader ends between Stop's give-up and
                 the hand-over of the thread.
 
@@ -1756,10 +1757,11 @@ begin
   StopAfterLoggerFailure('JSON-RPC peer stopped');
 end;
 
-{ STP-22: the same refusal after Stop has given the reader thread up and is
-  still running. The logger holds Stop at that point until the callback has
-  tried to free the agent, so the order does not depend on timing. }
-procedure Test_Stp22_FreeFromCallbackAfterGiveUp;
+{ STP-22 and 23: the same refusal after Stop has given the reader thread up and
+  is still running. The logger holds Stop on the line Trigger until the callback
+  has tried to free the agent, so the order does not depend on timing. With
+  RaiseAfter the logger then fails, which takes Stop through its error path. }
+procedure FreeFromCallbackAt(const Trigger: string; RaiseAfter: Boolean);
 var
   Rec: ITestLogRecorder;
   Hook: IAcpLogger;
@@ -1784,8 +1786,10 @@ begin
     begin
       GaveUp.SetEvent;
       Done.WaitFor(10000);
+      if RaiseAfter then
+        raise Exception.Create('logger failed');
     end;
-  Hook := THookLogger.Create(Rec, 'did not exit; the agent', Action, Destroyed);
+  Hook := THookLogger.Create(Rec, Trigger, Action, Destroyed);
   Agent := TAcpAgent.Create(RealConfig('normal'), Hook);
   Agent.Start;
   Session := Agent.NewSession(TestTempDir);
@@ -1812,9 +1816,12 @@ begin
   Check(Done.WaitFor(40000) = wrSignaled, 'the callback finished');
   { A failure from here on leaves everything alone: this test runs in its own
     process. }
-  CheckEquals('EAcpError', Outcome, 'Free from the callback is refused');
+  CheckEquals('EAcpError', Outcome, Trigger + ': Free from the callback is refused');
   Check(Stopper.Joined(30000), 'Stop returns');
-  CheckEquals('', Stopper.Outcome, 'Stop does not raise');
+  if RaiseAfter then
+    Check(Stopper.Outcome <> '', 'Stop passes the logger''s exception on')
+  else
+    CheckEquals('', Stopper.Outcome, 'Stop does not raise');
   Check(Prompt.Joined(10000), 'the waiting Prompt returns');
   Stopper.Free;
   Prompt.Free;
@@ -1834,6 +1841,19 @@ begin
   GaveUp.Free;
   Entered.Free;
   Destroyed.Free;
+end;
+
+procedure Test_Stp22_FreeFromCallbackAfterGiveUp;
+begin
+  FreeFromCallbackAt('did not exit; the agent', False);
+end;
+
+{ STP-23: at Stop's last log line the agent already reports stopped, but the
+  method still runs. }
+procedure Test_Stp23_FreeFromCallbackBeforeStopReturns;
+begin
+  FreeFromCallbackAt('Agent stopped', False);
+  FreeFromCallbackAt('Agent stopped', True);
 end;
 
 procedure Test_Stp19_GiveUpRacesThreadEnd;
@@ -1886,5 +1906,7 @@ initialization
     SUITE_DEFAULT, Test_Stp21_StopCanBeRetried);
   RegisterIsolatedTest('STP-22', 'Free from a callback after Stop gave the reader up',
     SUITE_DEFAULT, Test_Stp22_FreeFromCallbackAfterGiveUp);
+  RegisterIsolatedTest('STP-23', 'Free from a callback before Stop returns',
+    SUITE_DEFAULT, Test_Stp23_FreeFromCallbackBeforeStopReturns);
 
 end.

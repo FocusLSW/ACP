@@ -172,6 +172,9 @@ type
     FPeerClosed: Boolean;
     FRetiredPeer: TAcpJsonRpcPeer;
     FStopClaimed: Boolean;
+    { True until the Stop that tears down has made its last access to the agent;
+      FState says aasStopped before that. }
+    FStopRunning: Boolean;
     { The peer Stop has taken and not yet disposed of. }
     FStoppingPeer: TAcpJsonRpcPeer;
     { Set when Stop had to leave a peer thread running; see AbandonedAgents.
@@ -759,13 +762,14 @@ end;
 
 { Call under FSessionsLock. True on a reader or writer thread that a Stop which
   has not finished still has to deal with: the peer may be the agent's, taken
-  by Stop, or already given up on (FRetiredPeer). Once Stop has finished, a
-  given-up thread may call Free: the agent is then kept until it has ended. }
+  by Stop, or already given up on (FRetiredPeer). A Stop that failed has not
+  finished either (FState). Once Stop has returned, a given-up thread may call
+  Free: the agent is then kept until it has ended. }
 function TAcpAgent.OnOwnIOThread: Boolean;
 begin
   Result := (Assigned(FPeer) and FPeer.IsCurrentThreadIOThread) or
     (Assigned(FStoppingPeer) and FStoppingPeer.IsCurrentThreadIOThread) or
-    ((FState <> aasStopped) and Assigned(FRetiredPeer) and
+    ((FStopRunning or (FState <> aasStopped)) and Assigned(FRetiredPeer) and
      FRetiredPeer.IsCurrentThreadIOThread);
 end;
 
@@ -972,6 +976,7 @@ begin
       raise EAcpError.Create('TAcpAgent.Stop cannot be called from a callback ' +
         'on the agent''s own reader thread');
     FStopClaimed := True;
+    FStopRunning := True;
     FPeerClosed := True;
     if Assigned(FPeer) then
     begin
@@ -1102,8 +1107,10 @@ begin
     finally
       FSessionsLock.Leave;
     end;
+    FStopRunning := False;   // last access: see the field
     raise;
   end;
+  FStopRunning := False;     // last access: see the field
 end;
 
 function TAcpAgent.NewSession(const Cwd: string; const McpServers: TJSONArray): TAcpSession;
