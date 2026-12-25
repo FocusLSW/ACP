@@ -1,4 +1,4 @@
-# 复核交接：生命周期与挂死修复（2026-12-24）
+# 复核交接：生命周期与挂死修复（2026-12-25）
 
 供另一个 agent 独立复核。本文可单独阅读。**发布结论：NO-GO；全量基线比较：REGRESSION。**
 
@@ -9,9 +9,9 @@
 | 项 | 提交 |
 |---|---|
 | 基点 | `29fa7960c92b69bb3282280b8108c6dab4c3eea8` |
-| 绿分支 `duet/lifecycle-stability`，本轮测试 | `b5b5d3edbd868b00c065dfbf2cdc8a18c7016f3d`（之后只改文档） |
-| 绿产品代码最后改动 | `b5b5d3edbd868b00c065dfbf2cdc8a18c7016f3d` |
-| 红分支 `duet/lifecycle-stability-red` | `c40ec9172efc4075ff7f7347e361abd1f87c3170` |
+| 绿分支 `duet/lifecycle-stability`，本轮测试 | `686f9f46409546d6cf293a7ece259824f80e3712`（之后只改文档） |
+| 绿产品代码最后改动 | `686f9f46409546d6cf293a7ece259824f80e3712` |
+| 红分支 `duet/lifecycle-stability-red` | `d7ae516eb46a83cbbb5cf2bcc38ce97e420c2cb7` |
 
 红绿 `Tests/` 与 `AcpTestSuite.dpr` 一致；红版不含任何产品修复。环境：Windows，Delphi 12（dcc32/dcc64）。三配置：Win64 Debug、Win64 FullDebug、Win32 Debug。
 
@@ -58,7 +58,11 @@
 - STP-20、STP-21，见 TEST_MATRIX.md 第 10 节。
 
 ### C10 放弃读线程后回调里 Free（`b5b5d3e`）[自测]
-- STP-22，见 TEST_MATRIX.md 第 11 节。当前三配置结果以第 11 节为准。
+- STP-22，见 TEST_MATRIX.md 第 11 节。该修复不完整，见 C11。
+
+### C11 `Stop` 返回前的剩余窗口（`686f9f4`）[自测]
+- STP-23，见 TEST_MATRIX.md 第 12 节。当前三配置结果以第 12 节为准。
+- 由云端只读复核提出（未编译运行），执行者确认并修复。
 
 ### 第三次独立复核（针对 `dd20bb5`，基点 `29fa796`）[已独立复核]
 - 重试修复确认。回调 `Free` 修复只部分确认：放弃路径仍会访问违例，已由 C10 处理（C10 本身未复核）。
@@ -72,11 +76,11 @@
 - 全量：绿与当时文档一致；红和基点个别格差 1，归因于间歇项 FA2-P01、LFS-13。定向绿 246/246、压力 12/12。比较结论 REGRESSION，阻塞项只有 T22、T23。
 - 红 FullDebug 全量里 STP-08、STP-11 是超时失败，不算有效红；定向放宽到 300 s 后按正确原因失败。
 - STP-18 只覆盖一个交叠方向；STP-19 依赖 1 s 窗口。
-- 未核实：Release 配置、Delphi 11.3、真实后端、soak、T22、DLL 卸载与 finalization、LFS-13 百次重复、Linux 静态检查与模型、更早轮次的历史数字、PSL-12 句柄实测值、`CreateProcess` 失败路径。
+- 未核实：Release 配置、Delphi 11.3、真实后端、soak、T22、DLL 卸载与 finalization、LFS-13 百次重复、Linux 静态检查与模型、更早轮次的历史数字、PSL-12 句柄实测值、`CreateProcess` 失败路径。（其中 `CreateProcess` 失败路径后来由执行者补测，见 TEST_MATRIX.md 第 12 节。）
 
 ## 3. 历史三配置结果 [自测]
 
-当前结果见 TEST_MATRIX.md 第 11 节。下表及其说明是较早一轮（绿 `53cbe16`，红 `e4ee3ba`）的历史记录。
+当前结果见 TEST_MATRIX.md 第 12 节。下表及其说明是较早一轮（绿 `53cbe16`，红 `e4ee3ba`）的历史记录。
 
 | 版本 | Win64 Debug | Win64 FullDebug | Win32 Debug |
 |---|---|---|---|
@@ -135,13 +139,19 @@ python -I tools\regress\compare_runs.py --baseline <基点输出> --candidate <�
 | r10/cmp-win32-debug.json | eb61db38e9688d76 |
 | r10/cmp-win64-debug.json | eb9bccbe4a7291fd |
 | r10/cmp-win64-fulldebug.json | 83f0020e700e1642 |
+| r11/targeted/results.jsonl | 315c2af24113b290 |
+| r11/stress/results.jsonl | 8c8c17c31d41c308 |
+| r11/cmp-win32-debug.json | f805e262a3345932 |
+| r11/cmp-win64-debug.json | 45b3bf631768d764 |
+| r11/cmp-win64-fulldebug.json | 35c535047dc84c84 |
 
 ## 6. 未覆盖或未核实
 
-- `b5b5d3e`（C10）没有独立复核；之前各次复核范围见第 2 节末尾。
+- `b5b5d3e`（C10）只经过云端只读复核；`686f9f4`（C11）没有独立复核；之前各次复核范围见第 2 节末尾。
 - 第三次复核未核实：放弃路径里日志器抛异常后的重试、两线程并发重试、注入传输析构中抛异常。
 - `TAcpProcess` 的放弃线程泄漏已修（STP-19）；直接使用 `TAcpJsonRpcPeer` 时同类竞争仍在。
-- `SendLine` 记录的写错误码可能被日志器改写（读代码得出，未测）。
+- `SendLine` 记录的写错误码会被日志器改写（已实测，见 TEST_MATRIX.md 第 12 节，未修）。
+- 可执行文件路径不存在时的异常消息不含系统错误码。
 - 单元 finalization 与 DLL 卸载时的回收路径未验证；DLL 卸载时仍有线程在跑可能崩溃（推断）。
 - 直接使用 `TAcpJsonRpcPeer` 且线程未结束时释放，无保护。
 - 回调指向的外部对象（窗体、裸对象、非引用计数 logger 目标）不受保护；线程永不结束时保留到进程退出。
@@ -152,4 +162,4 @@ python -I tools\regress\compare_runs.py --baseline <基点输出> --candidate <�
 1. `Close` 取消循环与 `SendLine` 的交错，以及放弃分支恢复句柄后与析构的关系。
 2. stderr 读线程的两方原子计数释放（`GiveUp` 与 `Execute`），以及句柄列表启动代码。
 3. STP-16 用复制句柄判断读端关闭、STP-18 用日志挂点制造交叠是否可靠。
-4. 在独立环境重跑 STP-09..22 的红绿对照。
+4. 在独立环境重跑 STP-09..23 的红绿对照。

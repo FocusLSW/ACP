@@ -2,7 +2,7 @@
   "schema": "acp-duet-task-status/1",
   "task": "lifecycle-stability (DUET_NEXT_TASK.md)",
   "task_status": "PARTIAL",
-  "task_status_basis": "Targeted Windows checks pass; full comparison remains REGRESSION; independent review covers dd20bb5, not b5b5d3e.",
+  "task_status_basis": "Targeted Windows checks pass; full comparison remains REGRESSION; independent build-and-run review covers dd20bb5, not 686f9f4.",
   "release_status": "NO-GO",
   "regression_verdict": "REGRESSION",
   "input": {
@@ -11,10 +11,10 @@
   },
   "output": {
     "branch": "duet/lifecycle-stability",
-    "candidate_code_commit": "b5b5d3edbd868b00c065dfbf2cdc8a18c7016f3d",
+    "candidate_code_commit": "686f9f46409546d6cf293a7ece259824f80e3712",
     "reviewed_commit": "dd20bb5283e539d11752a250dc2e7b89033033fe",
     "red_branch": "duet/lifecycle-stability-red",
-    "red_commit": "c40ec9172efc4075ff7f7347e361abd1f87c3170",
+    "red_commit": "d7ae516eb46a83cbbb5cf2bcc38ce97e420c2cb7",
     "fix_commits": [
       "a5c8303",
       "7e1e143",
@@ -23,12 +23,13 @@
       "ddbba75",
       "6bf0501",
       "dd20bb5",
-      "b5b5d3e"
+      "b5b5d3e",
+      "686f9f4"
     ],
     "test_cleanup_commit": "e433300",
     "after_candidate": "documentation only",
-    "reviewed_commit_note": "third independent review covers dd20bb5; the fix in b5b5d3e is executor-tested only",
-    "test_head_commit": "b5b5d3edbd868b00c065dfbf2cdc8a18c7016f3d"
+    "reviewed_commit_note": "independent build-and-run review covers dd20bb5; b5b5d3e had a read-only cloud review; the fix in 686f9f4 is executor-tested only",
+    "test_head_commit": "686f9f46409546d6cf293a7ece259824f80e3712"
   },
   "environment": {
     "windows_validation": "Windows, Delphi 12 dcc32/dcc64",
@@ -210,6 +211,35 @@
       "status": "REGRESSION",
       "independent_rerun": false,
       "commit": "b5b5d3e",
+      "blockers": "T22 skip on both sides; T23 memory fault on both sides (FullDebug, Win32)"
+    },
+    {
+      "id": "cloud-review-b5b5d3e",
+      "status": "PASS_WITH_FINDINGS",
+      "independent_rerun": false,
+      "commit": "b5b5d3e",
+      "findings": "Free accepted during the last log line of Stop (confirmed by executor, addressed in 686f9f4)"
+    },
+    {
+      "id": "executor-686f9f4-targeted",
+      "status": "PASS",
+      "independent_rerun": false,
+      "commit": "686f9f4",
+      "total": "216/216",
+      "red": "57 pass, 159 expected failures"
+    },
+    {
+      "id": "executor-686f9f4-stress",
+      "status": "PASS",
+      "independent_rerun": false,
+      "commit": "686f9f4",
+      "per_configuration": "4/4"
+    },
+    {
+      "id": "executor-686f9f4-full",
+      "status": "REGRESSION",
+      "independent_rerun": false,
+      "commit": "686f9f4",
       "blockers": "T22 skip on both sides; T23 memory fault on both sides (FullDebug, Win32)"
     }
   ],
